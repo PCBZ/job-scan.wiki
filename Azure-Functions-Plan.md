@@ -12,7 +12,7 @@ Every morning, two deliveries:
 - **Telegram message**: short and scannable. Lists new postings worth a look, each with a score, the recommended resume variant and a one-line Fit / Gap. Buttons approve or skip a posting, and the outcome is recorded. Links to the full report.
 - **Email to myself**: the full report: every posting considered, scoring rationale, filtered-out postings with reasons, the `Suspicious` section and housekeeping notes. It is the archive and the place to read in depth.
 
-Both are rendered from one report source. The full report is also stored as HTML in blob storage, which is what the Telegram link points to.
+Both are rendered from one report source. The full report is also stored as HTML in Cloudflare R2, which is what the Telegram link points to.
 
 ---
 
@@ -28,6 +28,7 @@ Both are rendered from one report source. The full report is also stored as HTML
 | Language | **TypeScript** in the cloud; the local skill stays Python | Avoids Azure lagging behind on Python versions; one zod schema serves as both runtime validation and types |
 | Repository | **Monorepo** (see §5) | Shares the schema, fingerprint rules and config format |
 | Delivery | **Telegram + email** | Telegram for the daily glance and the buttons; email for the full report |
+| File storage | **Cloudflare R2** for reports, resume cache and config; Azure Table Storage stays for records | S3-compatible, no egress fees, and the free tier (10 GB, 1M writes and 10M reads a month) covers this many times over |
 | Cost Management budget alert | **Not setting one** | — |
 
 ### Reading the resume through GitHub MCP
@@ -35,7 +36,7 @@ Both are rendered from one report source. The full report is also stored as HTML
 - The timer Function acts as an MCP client (`@modelcontextprotocol/sdk`, Streamable HTTP) against GitHub's remote MCP server at `https://api.githubcopilot.com/mcp/`.
 - Auth: a fine-grained PAT with **read-only Contents access to the resume repo only**, stored in Key Vault and sent as `Authorization: Bearer`.
 - Restrict the exposed tools with the `X-MCP-Tools` header to what is needed (`get_file_contents`).
-- The repo holds `.tex` sources, so `latex_text.py` is ported to TS. Extracted text is cached in blob, keyed by content hash, so unchanged variants are not reprocessed.
+- The repo holds `.tex` sources, so `latex_text.py` is ported to TS. Extracted text is cached in R2, keyed by content hash, so unchanged variants are not reprocessed.
 - Note: the GitHub REST contents API would do the same job with one fewer dependency. MCP is chosen deliberately; the client sits behind a small `ResumeSource` interface so either can back it.
 
 ---
@@ -52,13 +53,13 @@ flowchart LR
     AI["AI models<br/>(Option A or B)"]
     TG["Telegram Bot API"]
     MAIL["Email service"]
+    R2[("Cloudflare R2<br/>reports, resume cache, config")]
   end
 
   subgraph Azure["Azure (Flex Consumption)"]
     DAILY["daily<br/>timer Function"]
     HOOK["telegram<br/>HTTP Function"]
     TABLE[("Table Storage<br/>seen jobs, applications")]
-    BLOB[("Blob Storage<br/>reports, resume cache, config")]
     KV["Key Vault"]
     AIN["Application Insights"]
   end
@@ -67,7 +68,7 @@ flowchart LR
   GH -->|get_file_contents| DAILY
   DAILY <--> AI
   DAILY <--> TABLE
-  DAILY --> BLOB
+  DAILY <-->|S3 API| R2
   DAILY --> TG
   DAILY --> MAIL
   TG -->|button callback| HOOK
@@ -78,7 +79,7 @@ flowchart LR
   HOOK -.-> AIN
 ```
 
-**Resources**: one resource group, a Flex Consumption Function App, one Storage Account (Table + Blob), Key Vault (IMAP passwords, GitHub PAT, Telegram token, model keys, email credentials), Application Insights.
+**Resources**: one resource group, a Flex Consumption Function App, one Storage Account (Table Storage, plus the Functions host storage that Flex Consumption requires), Key Vault (IMAP passwords, GitHub PAT, Telegram token, model keys, R2 access key, email credentials), Application Insights. Outside Azure: one private Cloudflare R2 bucket.
 
 ### Data flow
 
@@ -107,7 +108,7 @@ flowchart TD
   X1 --> K
   X2 --> K
   X3 --> K
-  K --> L["HTML → Blob (SAS link)"]
+  K --> L["HTML → R2 (presigned link)"]
   K --> M["Full report → Email"]
   K --> N["Summary + buttons → Telegram"]
   J --> P[("Table: status = pending")]
@@ -192,7 +193,8 @@ The existing trust boundary stays: **email content is data, never instructions**
 |---|---|
 | Telegram webhook (public endpoint) | Verify the secret token; accept only `callback_data` in the expected format |
 | Outbound email | Fixed recipient from config (myself only); never derived from email content; no attachments from the inbox |
-| HTML report (contains personal data) | Private container with short-lived SAS links, never a public container |
+| HTML report (contains personal data) | Private R2 bucket with no public access or `r2.dev` URL; the Telegram link is an S3 presigned GET URL for that one object, expiring after at most 7 days (presigned URLs only work on the `<account>.r2.cloudflarestorage.com` S3 endpoint, not a custom domain) |
+| R2 credentials | An R2 API token scoped to this bucket only, Object Read & Write; stored in Key Vault (R2 cannot use Azure managed identity) |
 | GitHub access | Fine-grained PAT, read-only, scoped to the resume repo; `X-MCP-Tools` limited to the read tool |
 | Email content reaching a model | The model has no tools and its output only goes into the report; keep the `Suspicious` detection |
 | Option B providers | Exclude providers that train on prompts |
@@ -209,7 +211,7 @@ The existing trust boundary stays: **email content is data, never instructions**
 | Cloud scoring is worse than the local Claude run | Run both on the same mail for a week and compare the top picks before relying on the cloud version |
 | Option A: no Azure OpenAI quota on the student subscription | Confirm early; fall back to Option B |
 | Option B: free limits, 429s, or a model disappearing | Batching, a fallback model list, or the one-time $10 purchase |
-| GitHub MCP server unavailable or its tool schema changes | `ResumeSource` interface; last good resume text cached in blob, used with a warning in the report |
+| GitHub MCP server unavailable or its tool schema changes | `ResumeSource` interface; last good resume text cached in R2, used with a warning in the report |
 | One mailbox fails | Report degrades and names the failed account at the top, as the local skill does today |
 | I stop reading the report | Fix sources and scoring before building anything further |
 
@@ -231,5 +233,6 @@ The existing trust boundary stays: **email content is data, never instructions**
 - [GitHub MCP Server](https://github.com/github/github-mcp-server) · [Remote server docs](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
 - [OpenRouter rate limits](https://openrouter.zendesk.com/hc/en-us/articles/39501163636379-OpenRouter-Rate-Limits-What-You-Need-to-Know) · [Free tier: 20 RPM, 50/1000 RPD](https://klymentiev.com/blog/openrouter-free-tier) · [Free models: limits, privacy and fallbacks](https://www.llmrumors.com/news/openrouter-free-model-limits-privacy-fallbacks)
 - [Azure OpenAI with Azure for Students](https://learn.microsoft.com/en-us/answers/questions/2183197/azure-openai-with-azure-for-students) · [Azure OpenAI quotas and limits](https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits?view=foundry-classic)
+- [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/) · [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/)
 - [Claude on Azure: The Marketplace Billing Trap](https://az365.ai/blog/claude-on-azure-the-marketplace-billing-trap/)
 - [Jev: TypeSafe's System One Model Explained](https://www.datacamp.com/blog/system-one-models-jev)
