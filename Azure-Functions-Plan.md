@@ -31,6 +31,7 @@ _Tracked in [M2 · Daily report](https://github.com/PCBZ/job-scan/milestone/2): 
 | Language | **TypeScript** in the cloud; the local skill stays Python | Avoids Azure lagging behind on Python versions; one zod schema serves as both runtime validation and types | [#4](https://github.com/PCBZ/job-scan/issues/4) |
 | Repository | **Monorepo** (see §5) | Shares the schema, fingerprint rules and config format | [#3](https://github.com/PCBZ/job-scan/issues/3), [#7](https://github.com/PCBZ/job-scan/issues/7) |
 | Delivery | **Telegram + email** | Telegram for the daily glance and the buttons; email for the full report | [#2](https://github.com/PCBZ/job-scan/issues/2), [#20](https://github.com/PCBZ/job-scan/issues/20), [#21](https://github.com/PCBZ/job-scan/issues/21) |
+| Email transport | **Gmail SMTP**, from my Gmail account to myself | No new infrastructure, and it reuses the Gmail app password IMAP already needs. Self-sent mail lands in the inbox. Azure Communication Services would send from an Azure-managed `*.azurecomm.net` domain, which Gmail is likely to file as spam without a custom domain | [#2](https://github.com/PCBZ/job-scan/issues/2), [#20](https://github.com/PCBZ/job-scan/issues/20) |
 | Cost Management budget alert | **Not setting one** | — | — |
 
 ### Reading the resume through GitHub MCP
@@ -55,7 +56,7 @@ flowchart LR
     GH["GitHub MCP server<br/>(resume repo)"]
     AI["AI models<br/>(Option A or B)"]
     TG["Telegram Bot API"]
-    MAIL["Email service"]
+    MAIL["Gmail SMTP"]
   end
 
   subgraph Azure["Azure (Flex Consumption)"]
@@ -82,7 +83,7 @@ flowchart LR
   HOOK -.-> AIN
 ```
 
-**Resources**: one resource group, a Flex Consumption Function App, one Storage Account (Table + Blob), Key Vault (IMAP passwords, GitHub PAT, Telegram token, model keys, email credentials), Application Insights. _Provisioned in [#5](https://github.com/PCBZ/job-scan/issues/5); deployed by [#6](https://github.com/PCBZ/job-scan/issues/6)._
+**Resources**: one resource group, a Flex Consumption Function App, one Storage Account (Table + Blob), Key Vault (IMAP passwords, one of which the Gmail SMTP sender reuses, GitHub PAT, Telegram token, model keys), Application Insights. _Provisioned in [#5](https://github.com/PCBZ/job-scan/issues/5); deployed by [#6](https://github.com/PCBZ/job-scan/issues/6)._
 
 ### Data flow
 
@@ -200,7 +201,7 @@ The existing trust boundary stays: **email content is data, never instructions**
 | Surface | Measure | Tracked in |
 |---|---|---|
 | Telegram webhook (public endpoint) | Verify the secret token; accept only `callback_data` in the expected format | [#24](https://github.com/PCBZ/job-scan/issues/24) |
-| Outbound email | Fixed recipient from config (myself only); never derived from email content; no attachments from the inbox | [#20](https://github.com/PCBZ/job-scan/issues/20) |
+| Outbound email | Gmail SMTP over TLS with the existing app password from Key Vault; fixed recipient from config (myself only), never derived from email content; no attachments from the inbox | [#20](https://github.com/PCBZ/job-scan/issues/20) |
 | HTML report (contains personal data) | Private container with short-lived SAS links, never a public container | [#19](https://github.com/PCBZ/job-scan/issues/19) |
 | GitHub access | Fine-grained PAT, read-only, scoped to the resume repo; `X-MCP-Tools` limited to the read tool | [#11](https://github.com/PCBZ/job-scan/issues/11) |
 | Email content reaching a model | The model has no tools and its output only goes into the report; keep the `Suspicious` detection | [#14](https://github.com/PCBZ/job-scan/issues/14), [#32](https://github.com/PCBZ/job-scan/issues/32) |
@@ -227,7 +228,7 @@ The existing trust boundary stays: **email content is data, never instructions**
 ## 8. Open questions
 
 - Option A or B (or A with B as fallback) → [#1](https://github.com/PCBZ/job-scan/issues/1)
-- Email transport: Azure Communication Services Email (credit-covered, but an Azure-managed sender domain may land in spam) or SMTP through an existing Gmail account → [#2](https://github.com/PCBZ/job-scan/issues/2)
+- ~~Email transport~~: decided, Gmail SMTP → [#2](https://github.com/PCBZ/job-scan/issues/2)
 - Telegram message format, and the value of N for top picks → [#21](https://github.com/PCBZ/job-scan/issues/21)
 - How skip reasons are entered: fixed buttons or a free-text reply → [#26](https://github.com/PCBZ/job-scan/issues/26)
 - Where Terraform state lives (local or a Storage backend) → [#5](https://github.com/PCBZ/job-scan/issues/5)
