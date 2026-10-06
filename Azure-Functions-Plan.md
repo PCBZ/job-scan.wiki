@@ -24,24 +24,22 @@ _Tracked in [M2 · Daily report](https://github.com/PCBZ/job-scan/milestone/2): 
 | Decision | Outcome | Why | Tracked in |
 |---|---|---|---|
 | Source | **Job-alert email over IMAP**, no scraping | Scraping breaks on markup changes and bot blocking and is unlikely to last; `fetch_mail.py` has already been proven in daily use | [#9](https://github.com/PCBZ/job-scan/issues/9) |
-| Resume library | **Read from my separate GitHub resume repo through the GitHub MCP server** | Single source of truth: the cloud run always sees the latest committed variants, with no upload step | [#11](https://github.com/PCBZ/job-scan/issues/11), [#12](https://github.com/PCBZ/job-scan/issues/12) |
+| Resume library | **Read from my separate GitHub resume repo through the GitHub REST contents API** | Single source of truth: the cloud run always sees the latest committed variants, with no upload step. MCP was built first and dropped: no model chooses what to read here, so it only wrapped the same REST API | [#11](https://github.com/PCBZ/job-scan/issues/11), [#12](https://github.com/PCBZ/job-scan/issues/12) |
 | Resume generation | **No LaTeX compilation** | Flex Consumption does not support custom containers and TeX Live will not fit; instead, pick an existing variant and suggest what to emphasize | — |
-| Orchestration | **Plain Azure Functions, no Durable** | A run takes minutes, a callback triggers a single step, and the 7-day wait is a timer sweep | — |
-| Models | **Two options under evaluation** (see §4) | A: Azure-hosted models paid by credit; B: OpenRouter free models | [#1](https://github.com/PCBZ/job-scan/issues/1), [#13](https://github.com/PCBZ/job-scan/issues/13) |
+| Orchestration | **Agentic workflow on LlamaIndex Workflows** (`@llamaindex/workflow-core`) inside plain Azure Functions; no Durable | The run is a graph: most nodes are code, a few call the model, and checks that can fail loop back to the model with their errors (see §3). A run takes minutes, so Durable's replay isn't needed | [#55](https://github.com/PCBZ/job-scan/issues/55) |
+| Models | **Option A: Azure OpenAI `gpt-5.4-mini`**, Canada Central, Global Standard; Option B (OpenRouter free) parked | Credit-covered, Entra ID only (no keys). One `ModelClient` with config-selected providers and fallback wiring (see §4) | [#1](https://github.com/PCBZ/job-scan/issues/1), [#13](https://github.com/PCBZ/job-scan/issues/13) |
 | Language | **TypeScript** in the cloud; the local skill stays Python | Avoids Azure lagging behind on Python versions; one zod schema serves as both runtime validation and types | [#4](https://github.com/PCBZ/job-scan/issues/4) |
 | Repository | **Monorepo** (see §5) | Shares the schema, fingerprint rules and config format | [#3](https://github.com/PCBZ/job-scan/issues/3), [#7](https://github.com/PCBZ/job-scan/issues/7) |
 | Delivery | **Telegram + email** | Telegram for the daily glance and the buttons; email for the full report | [#2](https://github.com/PCBZ/job-scan/issues/2), [#20](https://github.com/PCBZ/job-scan/issues/20), [#21](https://github.com/PCBZ/job-scan/issues/21) |
 | Email transport | **Gmail SMTP**, from my Gmail account to myself | No new infrastructure, and it reuses the Gmail app password IMAP already needs. Self-sent mail lands in the inbox. Azure Communication Services would send from an Azure-managed `*.azurecomm.net` domain, which Gmail is likely to file as spam without a custom domain | [#2](https://github.com/PCBZ/job-scan/issues/2), [#20](https://github.com/PCBZ/job-scan/issues/20) |
 | Cost Management budget alert | **Not setting one** | — | — |
 
-### Reading the resume through GitHub MCP
+### Reading the resume
 
-- The timer Function acts as an MCP client (`@modelcontextprotocol/sdk`, Streamable HTTP) against GitHub's remote MCP server at `https://api.githubcopilot.com/mcp/`.
-- Auth: a fine-grained PAT with **read-only Contents access to the resume repo only**, stored in Key Vault and sent as `Authorization: Bearer`.
-- Restrict the exposed tools with the `X-MCP-Tools` header to what is needed (`get_file_contents`).
-- The repo holds `.tex` sources, so `latex_text.py` is ported to TS. Extracted text is cached in blob, keyed by content hash, so unchanged variants are not reprocessed.
-- Note: the GitHub REST contents API would do the same job with one fewer dependency. MCP is chosen deliberately; the client sits behind a small `ResumeSource` interface so either can back it.
-- _Tracked in [#11](https://github.com/PCBZ/job-scan/issues/11) (MCP client) and [#12](https://github.com/PCBZ/job-scan/issues/12) (LaTeX port and cache)._
+- `GithubRestResumeSource` lists directories with `GET /repos/{owner}/{repo}/contents/{path}?ref=` and reads files with the `raw` media type.
+- Auth: a fine-grained PAT with **read-only Contents access to the resume repo only**, stored in Key Vault.
+- LaTeX → text runs on unified-latex; custom macros take their arity from the template's own `\newcommand` definitions. Text is cached in blob by content hash and mode, and the last good set covers a GitHub outage.
+- _Tracked in [#11](https://github.com/PCBZ/job-scan/issues/11) (source) and [#12](https://github.com/PCBZ/job-scan/issues/12) (extraction and cache)._
 
 ---
 
@@ -53,7 +51,7 @@ _Tracked in [M2 · Daily report](https://github.com/PCBZ/job-scan/milestone/2): 
 flowchart LR
   subgraph External
     IMAP[("IMAP mailboxes")]
-    GH["GitHub MCP server<br/>(resume repo)"]
+    GH["GitHub REST API<br/>(resume repo)"]
     AI["AI models<br/>(Option A or B)"]
     TG["Telegram Bot API"]
     MAIL["Gmail SMTP"]
@@ -69,7 +67,7 @@ flowchart LR
   end
 
   IMAP -->|read-only| DAILY
-  GH -->|get_file_contents| DAILY
+  GH -->|contents API| DAILY
   DAILY <--> AI
   DAILY <--> TABLE
   DAILY --> BLOB
@@ -85,42 +83,49 @@ flowchart LR
 
 **Resources**: one resource group, a Flex Consumption Function App, one Storage Account (Table + Blob), Key Vault (IMAP passwords, one of which the Gmail SMTP sender reuses, GitHub PAT, Telegram token, model keys), Application Insights. _Provisioned in [#5](https://github.com/PCBZ/job-scan/issues/5); deployed by [#6](https://github.com/PCBZ/job-scan/issues/6)._
 
-### Data flow
+### Agentic workflow
+
+The daily run is a graph of nodes on LlamaIndex Workflows. **Code nodes** do everything that can be computed exactly. **LLM nodes** do only what needs judgement, and each is followed by a code check that can send its specific errors back for a bounded retry. Tracked in [#55](https://github.com/PCBZ/job-scan/issues/55).
 
 ```mermaid
 flowchart TD
-  A["Alert emails"] --> B["Fetch (BODY.PEEK)<br/>message-level dedupe"]
-  B --> C["Clean text + links"]
-  C --> D["Extract postings<br/>(model, structured output)"]
-  D --> E{"zod validation"}
-  E -->|misaligned row| X1["Dropped<br/>(counted per vendor)"]
-  E --> F{"Seen before?<br/>(fingerprint in Table)"}
-  F -->|yes| X2["Repeat count"]
-  F -->|no| G{"Hard gates in code<br/>location, salary, keywords"}
-  G -->|fail| X3["Filtered out + reason"]
-  G --> H{"Model-judged gates<br/>sponsorship, seniority"}
-  H -->|fail| X3
-  H --> I["Score 5 dimensions<br/>+ choose variant"]
-
-  R1["Resume repo (.tex)"] --> R2["GitHub MCP<br/>get_file_contents"]
-  R2 --> R3["LaTeX → text<br/>(cached by hash)"]
-  R3 --> H
-  R3 --> I
-
-  I --> J["Rank; top N get<br/>Fit / Gap text"]
-  J --> K["Report source"]
-  X1 --> K
-  X2 --> K
-  X3 --> K
-  K --> L["HTML → Blob (SAS link)"]
-  K --> M["Full report → Email"]
-  K --> N["Summary + buttons → Telegram"]
-  J --> P[("Table: status = pending")]
-
-  N -->|Approve / Skip| Q["Webhook: verify secret,<br/>ETag update"]
-  Q --> P
-  P -->|"pending > 7 days<br/>(next daily run)"| S["archived"]
+  CFG["load_config · code"] --> RES["load_resumes · code"] --> MAIL["fetch_mail · code"]
+  MAIL -->|no new mail| SHORT["render_report · code<br/>(short)"]
+  MAIL --> EX["extract_postings · LLM"]
+  EX --> VAL{"validate · code<br/>zod + misalignment checks"}
+  VAL -->|errors, attempts left| EX
+  VAL --> DD["dedupe · code<br/>fingerprint in Table"] --> HG{"hard_gates · code<br/>location, salary, keywords"}
+  HG -->|nothing left| SHORT
+  HG --> JD["judge · LLM<br/>sponsorship/seniority gates,<br/>5-dimension score, variant, evidence"]
+  JD --> VE1{"verify_evidence · code<br/>quotes exist in the resume text"}
+  VE1 -->|errors, attempts left| JD
+  VE1 --> RK["rank · code"] --> XP["explain · LLM<br/>Fit / Gap for top N"]
+  XP --> VE2{"verify_evidence · code"}
+  VE2 -->|errors, attempts left| XP
+  VE2 --> KW["keyword_coverage · code<br/>(canonicalize_skills · LLM, cached)"]
+  KW --> REP["render_report · code"]
+  REP --> DEL["deliver · code<br/>email, Telegram, Blob"]
+  SHORT --> DEL
+  DEL --> MS["mark_seen · code<br/>seen messages, pending records"]
 ```
+
+| Node | Kind | Does | Issue |
+|---|---|---|---|
+| `load_config`, `load_resumes`, `fetch_mail` | code | Config from Blob, resume text from GitHub (cached), mail over IMAP | [#10](https://github.com/PCBZ/job-scan/issues/10), [#12](https://github.com/PCBZ/job-scan/issues/12), [#9](https://github.com/PCBZ/job-scan/issues/9) |
+| `extract_postings` | **LLM** | Postings from cleaned alert text, with canonical requirement skills | [#14](https://github.com/PCBZ/job-scan/issues/14) |
+| `validate` | code | zod schema and the SKILL.md misalignment checks; errors go back to `extract_postings` | [#14](https://github.com/PCBZ/job-scan/issues/14) |
+| `dedupe`, `hard_gates` | code | Fingerprints; location, salary and keyword gates | [#15](https://github.com/PCBZ/job-scan/issues/15), [#16](https://github.com/PCBZ/job-scan/issues/16) |
+| `judge` | **LLM** | Model-judged gates, rubric levels per dimension, variant choice, evidence in both directions | [#17](https://github.com/PCBZ/job-scan/issues/17) |
+| `verify_evidence` | code | Every quoted resume line must exist in the resume text; errors go back to the LLM node | [#17](https://github.com/PCBZ/job-scan/issues/17), [#18](https://github.com/PCBZ/job-scan/issues/18) |
+| `rank` | code | Weighted score, floor, top N | [#17](https://github.com/PCBZ/job-scan/issues/17) |
+| `explain` | **LLM** | Fit / Gap for the top N | [#18](https://github.com/PCBZ/job-scan/issues/18) |
+| `keyword_coverage` | code + **LLM** | Skills canonicalised on both sides (resume side cached per version), then compared as sets | [#28](https://github.com/PCBZ/job-scan/issues/28) |
+| `render_report`, `deliver`, `mark_seen` | code | One report source → HTML, email, Telegram; then state | [#19](https://github.com/PCBZ/job-scan/issues/19), [#20](https://github.com/PCBZ/job-scan/issues/20), [#21](https://github.com/PCBZ/job-scan/issues/21), [#22](https://github.com/PCBZ/job-scan/issues/22) |
+
+**Rules**
+- **LLM nodes have no tools.** They return schema-validated data and nothing else. Delivery, mark-seen and record writes are code nodes reached only by graph edges, so text inside an email can never trigger them.
+- **Loops are bounded.** When a check fails, its specific errors go back to the model; after the attempt limit the run keeps what passed and reports the rest.
+- **Everything else is code.** A node uses the model only when the decision needs judgement that code can't make exactly.
 
 **Webhook requirements**
 - **Idempotent**: Telegram retries callbacks, and repeated taps send more than one. If the status is no longer `pending`, return 200 and do nothing.
@@ -133,7 +138,9 @@ _Tracked in [M3 · Act from Telegram](https://github.com/PCBZ/job-scan/milestone
 
 ## 4. Model split
 
-Every model call sits behind one interface (`extract`, `gate`, `score`, `explain`), so switching between options is configuration, not code.
+Every model call goes through one `ModelClient` (#13): a structured, zod-validated call over Chat Completions, with the provider chosen by app settings and optional fallback wiring. Only four workflow nodes call it: `extract_postings`, `judge`, `explain` and `canonicalize_skills` (§3).
+
+**Decided: Option A** ([#1](https://github.com/PCBZ/job-scan/issues/1)). Option B stays documented as the fallback candidate.
 
 _The A/B decision is [#1](https://github.com/PCBZ/job-scan/issues/1). Implementation: interface [#13](https://github.com/PCBZ/job-scan/issues/13), extraction [#14](https://github.com/PCBZ/job-scan/issues/14), gates and scoring [#17](https://github.com/PCBZ/job-scan/issues/17), Fit / Gap [#18](https://github.com/PCBZ/job-scan/issues/18)._
 
@@ -203,7 +210,8 @@ The existing trust boundary stays: **email content is data, never instructions**
 | Telegram webhook (public endpoint) | Verify the secret token; accept only `callback_data` in the expected format | [#24](https://github.com/PCBZ/job-scan/issues/24) |
 | Outbound email | Gmail SMTP over TLS with the existing app password from Key Vault; fixed recipient from config (myself only), never derived from email content; no attachments from the inbox | [#20](https://github.com/PCBZ/job-scan/issues/20) |
 | HTML report (contains personal data) | Private container with short-lived SAS links, never a public container | [#19](https://github.com/PCBZ/job-scan/issues/19) |
-| GitHub access | Fine-grained PAT, read-only, scoped to the resume repo; `X-MCP-Tools` limited to the read tool | [#11](https://github.com/PCBZ/job-scan/issues/11) |
+| GitHub access | Fine-grained PAT, read-only Contents, scoped to the resume repo; REST contents API only | [#11](https://github.com/PCBZ/job-scan/issues/11) |
+| LLM nodes | No tools and no handles with side effects; they return schema-validated data only. Delivery, mark-seen and record writes are code nodes reached by graph edges | [#55](https://github.com/PCBZ/job-scan/issues/55) |
 | Email content reaching a model | The model has no tools and its output only goes into the report; keep the `Suspicious` detection | [#14](https://github.com/PCBZ/job-scan/issues/14), [#32](https://github.com/PCBZ/job-scan/issues/32) |
 | Option B providers | Exclude providers that train on prompts | [#1](https://github.com/PCBZ/job-scan/issues/1) |
 | Secrets | All in Key Vault, read through managed identity; `local.settings.json` is never committed | [#3](https://github.com/PCBZ/job-scan/issues/3), [#5](https://github.com/PCBZ/job-scan/issues/5) |
@@ -219,7 +227,7 @@ The existing trust boundary stays: **email content is data, never instructions**
 | Cloud scoring is worse than the local Claude run | Run both on the same mail for a week and compare the top picks before relying on the cloud version | [#23](https://github.com/PCBZ/job-scan/issues/23) |
 | Option A: no Azure OpenAI quota on the student subscription | Confirm early; fall back to Option B | [#1](https://github.com/PCBZ/job-scan/issues/1) |
 | Option B: free limits, 429s, or a model disappearing | Batching, a fallback model list, or the one-time $10 purchase | [#1](https://github.com/PCBZ/job-scan/issues/1), [#13](https://github.com/PCBZ/job-scan/issues/13) |
-| GitHub MCP server unavailable or its tool schema changes | `ResumeSource` interface; last good resume text cached in blob, used with a warning in the report | [#12](https://github.com/PCBZ/job-scan/issues/12), [#32](https://github.com/PCBZ/job-scan/issues/32) |
+| GitHub unavailable, or the token loses access | `ResumeSource` interface; the last good resume text from the cache, with a warning in the report. Extraction and storage errors are not masked as a GitHub outage | [#12](https://github.com/PCBZ/job-scan/issues/12), [#32](https://github.com/PCBZ/job-scan/issues/32) |
 | One mailbox fails | Report degrades and names the failed account at the top, as the local skill does today | [#22](https://github.com/PCBZ/job-scan/issues/22), [#32](https://github.com/PCBZ/job-scan/issues/32) |
 | I stop reading the report | Fix sources and scoring before building anything further | [#23](https://github.com/PCBZ/job-scan/issues/23) |
 
@@ -227,7 +235,7 @@ The existing trust boundary stays: **email content is data, never instructions**
 
 ## 8. Open questions
 
-- Option A or B (or A with B as fallback) → [#1](https://github.com/PCBZ/job-scan/issues/1)
+- ~~Option A or B~~: decided, Option A (Azure OpenAI `gpt-5.4-mini`) → [#1](https://github.com/PCBZ/job-scan/issues/1)
 - ~~Email transport~~: decided, Gmail SMTP → [#2](https://github.com/PCBZ/job-scan/issues/2)
 - Telegram message format, and the value of N for top picks → [#21](https://github.com/PCBZ/job-scan/issues/21)
 - How skip reasons are entered: fixed buttons or a free-text reply → [#26](https://github.com/PCBZ/job-scan/issues/26)
@@ -259,7 +267,7 @@ A full report arrives every morning by Telegram and email.
 - [#8](https://github.com/PCBZ/job-scan/issues/8) Port mail cleaning (mail_text.py)
 - [#9](https://github.com/PCBZ/job-scan/issues/9) Port IMAP fetch (fetch_mail.py) with imapflow
 - [#10](https://github.com/PCBZ/job-scan/issues/10) Load config.toml from Blob
-- [#11](https://github.com/PCBZ/job-scan/issues/11) Resume source via GitHub MCP
+- [#11](https://github.com/PCBZ/job-scan/issues/11) Resume source (built on GitHub MCP, switched to the REST contents API)
 - [#12](https://github.com/PCBZ/job-scan/issues/12) Port latex_text.py and cache resume text in Blob
 - [#13](https://github.com/PCBZ/job-scan/issues/13) Model interface and provider adapters
 - [#14](https://github.com/PCBZ/job-scan/issues/14) Posting extraction with zod validation
@@ -272,6 +280,11 @@ A full report arrives every morning by Telegram and email.
 - [#21](https://github.com/PCBZ/job-scan/issues/21) Telegram daily message with buttons
 - [#22](https://github.com/PCBZ/job-scan/issues/22) Wire the daily timer end to end
 - [#23](https://github.com/PCBZ/job-scan/issues/23) Validate: run cloud and local side by side for a week
+- [#45](https://github.com/PCBZ/job-scan/issues/45) extract_links leaves tracking params in hrefs
+- [#47](https://github.com/PCBZ/job-scan/issues/47) Wire IMAP credentials (and the GitHub PAT) from Key Vault into the Function App
+- [#49](https://github.com/PCBZ/job-scan/issues/49) IMAP search ignores subject_keywords for non-allowlisted senders
+- [#50](https://github.com/PCBZ/job-scan/issues/50) Prune old rows from the seen-messages table
+- [#55](https://github.com/PCBZ/job-scan/issues/55) Agentic workflow on LlamaIndex Workflows
 
 ### [M3 · Act from Telegram](https://github.com/PCBZ/job-scan/milestone/3)
 
@@ -296,12 +309,13 @@ Token telemetry and failure drills; the run degrades instead of failing.
 
 - [#31](https://github.com/PCBZ/job-scan/issues/31) Token and cost telemetry in Application Insights
 - [#32](https://github.com/PCBZ/job-scan/issues/32) Failure drills
+- [#39](https://github.com/PCBZ/job-scan/issues/39) Network-restrict Key Vault and storage
 
 ---
 
 ## References
 
-- [GitHub MCP Server](https://github.com/github/github-mcp-server) · [Remote server docs](https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md)
+- [GitHub REST: repository contents](https://docs.github.com/en/rest/repos/contents) · [LlamaIndex Workflows (TS)](https://www.npmjs.com/package/@llamaindex/workflow-core) · [Anthropic: Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
 - [OpenRouter rate limits](https://openrouter.zendesk.com/hc/en-us/articles/39501163636379-OpenRouter-Rate-Limits-What-You-Need-to-Know) · [Free tier: 20 RPM, 50/1000 RPD](https://klymentiev.com/blog/openrouter-free-tier) · [Free models: limits, privacy and fallbacks](https://www.llmrumors.com/news/openrouter-free-model-limits-privacy-fallbacks)
 - [Azure OpenAI with Azure for Students](https://learn.microsoft.com/en-us/answers/questions/2183197/azure-openai-with-azure-for-students) · [Azure OpenAI quotas and limits](https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits?view=foundry-classic)
 - [Claude on Azure: The Marketplace Billing Trap](https://az365.ai/blog/claude-on-azure-the-marketplace-billing-trap/)
