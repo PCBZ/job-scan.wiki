@@ -85,29 +85,76 @@ flowchart LR
 
 ### Agentic workflow
 
-The daily run is a graph of nodes on LlamaIndex Workflows. **Code nodes** do everything that can be computed exactly. **LLM nodes** do only what needs judgement, and each is followed by a code check that can send its specific errors back for a bounded retry. Tracked in [#55](https://github.com/PCBZ/job-scan/issues/55).
+The daily run is a graph of nodes on LlamaIndex Workflows. **Code nodes** (blue) do everything that can be computed exactly. **LLM nodes** (orange) do only what needs judgement, and each is followed by a code check that can send its specific errors back for a bounded retry. Mail and resumes load **in parallel**, and the two branches join at `judge`, the first node that needs both. Tracked in [#55](https://github.com/PCBZ/job-scan/issues/55).
 
 ```mermaid
 flowchart TD
-  CFG["load_config · code"] --> RES["load_resumes · code"] --> MAIL["fetch_mail · code"]
-  MAIL -->|no new mail| SHORT["render_report · code<br/>(short)"]
-  MAIL --> EX["extract_postings · LLM"]
-  EX --> VAL{"validate · code<br/>zod + misalignment checks"}
-  VAL -->|errors, attempts left| EX
-  VAL --> DD["dedupe · code<br/>fingerprint in Table"] --> HG{"hard_gates · code<br/>location, salary, keywords"}
-  HG -->|nothing left| SHORT
-  HG --> JD["judge · LLM<br/>sponsorship/seniority gates,<br/>5-dimension score, variant, evidence"]
-  JD --> VE1{"verify_evidence · code<br/>quotes exist in the resume text"}
-  VE1 -->|errors, attempts left| JD
-  VE1 --> RK["rank · code"] --> XP["explain · LLM<br/>Fit / Gap for top N"]
-  XP --> VE2{"verify_evidence · code"}
-  VE2 -->|errors, attempts left| XP
-  VE2 --> KW["keyword_coverage · code<br/>(canonicalize_skills · LLM, cached)"]
-  KW --> REP["render_report · code"]
-  REP --> DEL["deliver · code<br/>email, Telegram, Blob"]
+  CFG["load_config"]
+
+  subgraph MAILB["mail branch"]
+    direction TB
+    MAIL["fetch_mail"]
+    EX["extract_postings"]
+    VAL{"validate<br/>zod + misalignment checks"}
+    DD["dedupe<br/>fingerprint in Table"]
+    HG{"hard_gates<br/>location, salary, keywords"}
+    MAIL --> EX --> VAL
+    VAL -->|"errors, attempts left"| EX
+    VAL --> DD --> HG
+  end
+
+  subgraph RESB["resume branch"]
+    direction TB
+    RES["load_resumes<br/>GitHub, cached text"]
+    CRS["canonicalize_skills<br/>resume side, cached per version"]
+    RES --> CRS
+  end
+
+  CFG --> MAIL
+  CFG --> RES
+
+  JD["judge<br/>gates, 5-dimension score,<br/>variant, evidence"]
+  VE1{"verify_evidence<br/>quotes exist in the resume text"}
+  RK["rank"]
+  XP["explain<br/>Fit / Gap for top N"]
+  VE2{"verify_evidence"}
+  CPS["canonicalize_skills<br/>posting side"]
+  KW["keyword_coverage<br/>set intersection"]
+  REP["render_report"]
+  SHORT["render_report<br/>short: nothing today"]
+  DEL["deliver<br/>email, Telegram, Blob"]
+  MS["mark_seen<br/>seen messages, pending records"]
+
+  HG --> JD
+  CRS --> JD
+  JD --> VE1
+  VE1 -->|"errors, attempts left"| JD
+  VE1 --> RK --> XP --> VE2
+  VE2 -->|"errors, attempts left"| XP
+  VE2 --> CPS --> KW
+  CRS --> KW
+  KW --> REP --> DEL
+  MAIL -->|"no new mail"| SHORT
+  HG -->|"nothing left"| SHORT
   SHORT --> DEL
-  DEL --> MS["mark_seen · code<br/>seen messages, pending records"]
+  DEL --> MS
+
+  subgraph LEGEND["legend"]
+    direction LR
+    LC["code node"]
+    LL["LLM node"]
+  end
+
+  classDef code fill:#dbeafe,stroke:#1d4ed8,color:#0b1f4d
+  classDef llm fill:#fed7aa,stroke:#c2410c,color:#431407
+  class CFG,MAIL,VAL,DD,HG,RES,VE1,RK,VE2,KW,REP,SHORT,DEL,MS,LC code
+  class EX,CRS,JD,XP,CPS,LL llm
 ```
+
+**Parallelism**
+- `fetch_mail` and `load_resumes` start together after `load_config`; neither waits for the other. The resume branch also canonicalizes resume skills ahead of time (cached per resume version).
+- `judge` waits for both branches. Within `judge` and `explain`, postings are processed concurrently with a cap, to stay under the model's rate limit.
+- Short-circuits (no new mail, nothing past the gates) skip the model nodes entirely.
 
 | Node | Kind | Does | Issue |
 |---|---|---|---|
@@ -119,7 +166,8 @@ flowchart TD
 | `verify_evidence` | code | Every quoted resume line must exist in the resume text; errors go back to the LLM node | [#17](https://github.com/PCBZ/job-scan/issues/17), [#18](https://github.com/PCBZ/job-scan/issues/18) |
 | `rank` | code | Weighted score, floor, top N | [#17](https://github.com/PCBZ/job-scan/issues/17) |
 | `explain` | **LLM** | Fit / Gap for the top N | [#18](https://github.com/PCBZ/job-scan/issues/18) |
-| `keyword_coverage` | code + **LLM** | Skills canonicalised on both sides (resume side cached per version), then compared as sets | [#28](https://github.com/PCBZ/job-scan/issues/28) |
+| `canonicalize_skills` | **LLM** | Canonical skill names: resume side on the resume branch (cached per version), posting side after `explain` | [#28](https://github.com/PCBZ/job-scan/issues/28) |
+| `keyword_coverage` | code | Coverage as a set intersection of canonical skills | [#28](https://github.com/PCBZ/job-scan/issues/28) |
 | `render_report`, `deliver`, `mark_seen` | code | One report source → HTML, email, Telegram; then state | [#19](https://github.com/PCBZ/job-scan/issues/19), [#20](https://github.com/PCBZ/job-scan/issues/20), [#21](https://github.com/PCBZ/job-scan/issues/21), [#22](https://github.com/PCBZ/job-scan/issues/22) |
 
 **Rules**
