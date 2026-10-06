@@ -26,7 +26,7 @@ _Tracked in [M2 · Daily report](https://github.com/PCBZ/job-scan/milestone/2): 
 | Source | **Job-alert email over IMAP**, no scraping | Scraping breaks on markup changes and bot blocking and is unlikely to last; `fetch_mail.py` has already been proven in daily use | [#9](https://github.com/PCBZ/job-scan/issues/9) |
 | Resume library | **Read from my separate GitHub resume repo through the GitHub REST contents API** | Single source of truth: the cloud run always sees the latest committed variants, with no upload step. MCP was built first and dropped: no model chooses what to read here, so it only wrapped the same REST API | [#11](https://github.com/PCBZ/job-scan/issues/11), [#12](https://github.com/PCBZ/job-scan/issues/12) |
 | Resume generation | **No LaTeX compilation** | Flex Consumption does not support custom containers and TeX Live will not fit; instead, pick an existing variant and suggest what to emphasize | — |
-| Orchestration | **Agentic workflow on LlamaIndex Workflows** (`@llamaindex/workflow-core`) inside plain Azure Functions; no Durable | The run is a graph: most nodes are code, a few call the model, and checks that can fail loop back to the model with their errors (see §3). A run takes minutes, so Durable's replay isn't needed | [#55](https://github.com/PCBZ/job-scan/issues/55) |
+| Orchestration | **Agentic workflow on LangGraph.js** (`@langchain/langgraph`) inside plain Azure Functions; no Durable | The run is a graph: most nodes are code, a few call the model, and checks that can fail loop back to the model with their errors (see §3). LangGraph gives typed state, parallel branches with a join, conditional loops, cancellation and a diagram drawn from the code; the LlamaIndex TS workflow packages were deprecated in June 2026. A run takes minutes, so Durable's replay isn't needed | [#55](https://github.com/PCBZ/job-scan/issues/55) |
 | Models | **Option A: Azure OpenAI `gpt-5.4-mini`**, Canada Central, Global Standard; Option B (OpenRouter free) parked | Credit-covered, Entra ID only (no keys). One `ModelClient` with config-selected providers and fallback wiring (see §4) | [#1](https://github.com/PCBZ/job-scan/issues/1), [#13](https://github.com/PCBZ/job-scan/issues/13) |
 | Language | **TypeScript** in the cloud; the local skill stays Python | Avoids Azure lagging behind on Python versions; one zod schema serves as both runtime validation and types | [#4](https://github.com/PCBZ/job-scan/issues/4) |
 | Repository | **Monorepo** (see §5) | Shares the schema, fingerprint rules and config format | [#3](https://github.com/PCBZ/job-scan/issues/3), [#7](https://github.com/PCBZ/job-scan/issues/7) |
@@ -85,7 +85,7 @@ flowchart LR
 
 ### Agentic workflow
 
-The daily run is a graph of nodes on LlamaIndex Workflows. **Code nodes** (blue) do everything that can be computed exactly. **LLM nodes** (orange) do only what needs judgement, and each is followed by a code check that can send its specific errors back for a bounded retry. Mail and resumes load **in parallel**, and the two branches join at `judge`, the first node that needs both. Tracked in [#55](https://github.com/PCBZ/job-scan/issues/55).
+The daily run is a graph of nodes on LangGraph.js. **Code nodes** (blue) do everything that can be computed exactly. **LLM nodes** (orange) do only what needs judgement, and each is followed by a code check that can send its specific errors back for a bounded retry. Mail and resumes load **in parallel**, and the two branches join at `judge`, the first node that needs both. Tracked in [#55](https://github.com/PCBZ/job-scan/issues/55). The diagram below is the plan; `npm run graph` in `functions/` prints the graph as built, in the same colours.
 
 ```mermaid
 flowchart TD
@@ -106,7 +106,7 @@ flowchart TD
   subgraph RESB["resume branch"]
     direction TB
     RES["load_resumes<br/>GitHub, cached text"]
-    CRS["canonicalize_skills<br/>resume side, cached per version"]
+    CRS["canonicalize_resume_skills<br/>cached per version"]
     RES --> CRS
   end
 
@@ -114,11 +114,11 @@ flowchart TD
   CFG --> RES
 
   JD["judge<br/>gates, 5-dimension score,<br/>variant, evidence"]
-  VE1{"verify_evidence<br/>quotes exist in the resume text"}
+  VE1{"verify_judgements<br/>quotes exist in the resume text"}
   RK["rank"]
   XP["explain<br/>Fit / Gap for top N"]
-  VE2{"verify_evidence"}
-  CPS["canonicalize_skills<br/>posting side"]
+  VE2{"verify_explanations"}
+  CPS["canonicalize_posting_skills"]
   KW["keyword_coverage<br/>set intersection"]
   REP["render_report"]
   SHORT["render_report<br/>short: nothing today"]
@@ -152,7 +152,7 @@ flowchart TD
 ```
 
 **Parallelism**
-- `fetch_mail` and `load_resumes` start together after `load_config`; neither waits for the other. The resume branch also canonicalizes resume skills ahead of time (cached per resume version).
+- `fetch_mail` and `load_resumes` start together after `load_config`. LangGraph runs in supersteps, so the branches advance step by step, and each step waits for its slowest node. The resume branch also canonicalizes resume skills ahead of time (cached per resume version).
 - `judge` waits for both branches. Within `judge` and `explain`, postings are processed concurrently with a cap, to stay under the model's rate limit.
 - Short-circuits (no new mail, nothing past the gates) skip the model nodes entirely.
 
@@ -163,10 +163,10 @@ flowchart TD
 | `validate` | code | zod schema and the SKILL.md misalignment checks; errors go back to `extract_postings` | [#14](https://github.com/PCBZ/job-scan/issues/14) |
 | `dedupe`, `hard_gates` | code | Fingerprints; location, salary and keyword gates | [#15](https://github.com/PCBZ/job-scan/issues/15), [#16](https://github.com/PCBZ/job-scan/issues/16) |
 | `judge` | **LLM** | Model-judged gates, rubric levels per dimension, variant choice, evidence in both directions | [#17](https://github.com/PCBZ/job-scan/issues/17) |
-| `verify_evidence` | code | Every quoted resume line must exist in the resume text; errors go back to the LLM node | [#17](https://github.com/PCBZ/job-scan/issues/17), [#18](https://github.com/PCBZ/job-scan/issues/18) |
+| `verify_judgements`, `verify_explanations` | code | Every quoted resume line must exist in the resume text; errors go back to the LLM node | [#17](https://github.com/PCBZ/job-scan/issues/17), [#18](https://github.com/PCBZ/job-scan/issues/18) |
 | `rank` | code | Weighted score, floor, top N | [#17](https://github.com/PCBZ/job-scan/issues/17) |
 | `explain` | **LLM** | Fit / Gap for the top N | [#18](https://github.com/PCBZ/job-scan/issues/18) |
-| `canonicalize_skills` | **LLM** | Canonical skill names: resume side on the resume branch (cached per version), posting side after `explain` | [#28](https://github.com/PCBZ/job-scan/issues/28) |
+| `canonicalize_resume_skills`, `canonicalize_posting_skills` | **LLM** | Canonical skill names: resume side on the resume branch (cached per version), posting side after `explain` | [#28](https://github.com/PCBZ/job-scan/issues/28) |
 | `keyword_coverage` | code | Coverage as a set intersection of canonical skills | [#28](https://github.com/PCBZ/job-scan/issues/28) |
 | `render_report`, `deliver`, `mark_seen` | code | One report source → HTML, email, Telegram; then state | [#19](https://github.com/PCBZ/job-scan/issues/19), [#20](https://github.com/PCBZ/job-scan/issues/20), [#21](https://github.com/PCBZ/job-scan/issues/21), [#22](https://github.com/PCBZ/job-scan/issues/22) |
 
@@ -186,7 +186,7 @@ _Tracked in [M3 · Act from Telegram](https://github.com/PCBZ/job-scan/milestone
 
 ## 4. Model split
 
-Every model call goes through one `ModelClient` (#13): a structured, zod-validated call over Chat Completions, with the provider chosen by app settings and optional fallback wiring. Only four workflow nodes call it: `extract_postings`, `judge`, `explain` and `canonicalize_skills` (§3).
+Every model call goes through one `ModelClient` (#13): a structured, zod-validated call over Chat Completions, with the provider chosen by app settings and optional fallback wiring. Only five workflow nodes call it: `extract_postings`, `canonicalize_resume_skills`, `judge`, `explain` and `canonicalize_posting_skills` (§3).
 
 **Decided: Option A** ([#1](https://github.com/PCBZ/job-scan/issues/1)). Option B stays documented as the fallback candidate.
 
@@ -332,7 +332,7 @@ A full report arrives every morning by Telegram and email.
 - [#47](https://github.com/PCBZ/job-scan/issues/47) Wire IMAP credentials (and the GitHub PAT) from Key Vault into the Function App
 - [#49](https://github.com/PCBZ/job-scan/issues/49) IMAP search ignores subject_keywords for non-allowlisted senders
 - [#50](https://github.com/PCBZ/job-scan/issues/50) Prune old rows from the seen-messages table
-- [#55](https://github.com/PCBZ/job-scan/issues/55) Agentic workflow on LlamaIndex Workflows
+- [#55](https://github.com/PCBZ/job-scan/issues/55) Agentic workflow on LangGraph.js
 
 ### [M3 · Act from Telegram](https://github.com/PCBZ/job-scan/milestone/3)
 
@@ -363,7 +363,7 @@ Token telemetry and failure drills; the run degrades instead of failing.
 
 ## References
 
-- [GitHub REST: repository contents](https://docs.github.com/en/rest/repos/contents) · [LlamaIndex Workflows (TS)](https://www.npmjs.com/package/@llamaindex/workflow-core) · [Anthropic: Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
+- [GitHub REST: repository contents](https://docs.github.com/en/rest/repos/contents) · [LangGraph.js](https://langchain-ai.github.io/langgraphjs/) · [Anthropic: Building effective agents](https://www.anthropic.com/engineering/building-effective-agents)
 - [OpenRouter rate limits](https://openrouter.zendesk.com/hc/en-us/articles/39501163636379-OpenRouter-Rate-Limits-What-You-Need-to-Know) · [Free tier: 20 RPM, 50/1000 RPD](https://klymentiev.com/blog/openrouter-free-tier) · [Free models: limits, privacy and fallbacks](https://www.llmrumors.com/news/openrouter-free-model-limits-privacy-fallbacks)
 - [Azure OpenAI with Azure for Students](https://learn.microsoft.com/en-us/answers/questions/2183197/azure-openai-with-azure-for-students) · [Azure OpenAI quotas and limits](https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits?view=foundry-classic)
 - [Claude on Azure: The Marketplace Billing Trap](https://az365.ai/blog/claude-on-azure-the-marketplace-billing-trap/)
