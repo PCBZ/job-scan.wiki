@@ -201,7 +201,7 @@ With a generative model doing the scoring, the SKILL.md rule stays intact: **eve
 | Extract postings | Azure OpenAI small model (nano/mini tier) | Structured output; one call per email |
 | Gates + score + variant | Azure OpenAI small model (mini tier) | One call per posting covering all variants; returns levels, evidence and chosen variant |
 | Fit / Gap text | Azure OpenAI small model (mini tier) | Top N only, one batched call |
-| Confidence | Token logprobs on the level enums, where the model supports them | Rough proxy; otherwise a `low/medium/high` field with the existing cap-at-70 rule |
+| Confidence | Code, from the judgement | `low` when the posting's requirements are thin (score capped at 70), `medium` when the alert leaves something the judgement needed unknown, else `high` |
 
 - **Cost**: covered by credit. Only first-party Azure OpenAI models count. Third-party models in Foundry (Claude and others) bill through Marketplace and credit does not apply, even though the UI lists them alongside eligible models.
 - **Prerequisite**: a student subscription may have no Azure OpenAI deployment quota by default. Confirm quota and request it if needed. Usually available regions: East US, South Central US, West Europe.
@@ -232,9 +232,15 @@ With a generative model doing the scoring, the SKILL.md rule stays intact: **eve
 | Model choice | Azure OpenAI catalog | Whatever is free at the time |
 | After credit expires | Pay-as-you-go | Unchanged |
 
-### Optional: Jev as the scorer
+### Who decides what
 
-Jev (TypeSafe) is a decision-only model: typed Choice / Score / Noul answers with calibrated confidence, no text. It could replace the scoring step in either option. It is neither free nor credit-covered (≈ $0.042 per million input tokens, roughly $1/month here), it is early access, and because it returns no rationale it drops the evidence rule above. Keep it as a possible later swap behind the `score` interface.
+The split follows one rule: **does the outcome have to say why?**
+
+| | Used for | Why |
+|---|---|---|
+| **Azure OpenAI** | Extraction, model-judged gates, rubric levels, Fit / Gap | The outcome must give its reason. A filtered posting says why, and a score shows evidence for and against. The reason comes from the same call as the decision. |
+| **Jev** (TypeSafe, [#61](https://github.com/PCBZ/job-scan/issues/61)) | Bounded judgements whose outcome needs no reason | Typed Noul / Score / Choice answers with calibrated confidence, cheap and fast. It returns no text, so it can't explain a decision. The client is ready, pinned to `jev-1.13.0`; no node uses it yet. |
+| **Code** | Everything with an exact rule: hard gates, dedupe, weighting, ranking | Deterministic and testable. |
 
 ---
 
