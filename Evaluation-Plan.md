@@ -38,7 +38,7 @@ The runtime checks are gates, so re-running them on the final output always pass
 | 1 | **Run records**: each run's postings, filtered postings, picks and run metrics, kept for evaluation | The app writes one JSONL file per run to a private container, deleted after 90 days | TypeScript (app), Terraform (container, lifecycle rule) | 1 | [#97](https://github.com/PCBZ/job-scan/issues/97) |
 | 2 | **Quality checks the runtime doesn't make**: fields copied verbatim, link matches title, no duplicates, every filter has a reason | Computed at the end of each run and stored in the run record | TypeScript (app) | 1 | [#98](https://github.com/PCBZ/job-scan/issues/98) |
 | 3 | **Online quality metrics**: first-pass problems per check and vendor, repair rounds, dropped and unresolved rows, 429s | Logged in the `daily: done` line from the runtime checks' existing results | TypeScript (app) | 1 | [#99](https://github.com/PCBZ/job-scan/issues/99) |
-| 4 | **Alerts** on a quality drop, e.g. a job board's layout change | Azure Monitor log alert rules on those metrics | Terraform | 1 | [#100](https://github.com/PCBZ/job-scan/issues/100) |
+| 4 | ~~**Alerts** on a quality drop~~: not planned, not worth the cost (about $0.50 per rule per month); the counts stay queryable in Application Insights | — | — | — | [#100](https://github.com/PCBZ/job-scan/issues/100) (closed) |
 | 5 | **Tracing**: every node and model call, with prompts and answers | Hand-written OpenTelemetry spans around `ModelClient` and each graph node, exported to the existing Application Insights | TypeScript (app), `@azure/monitor-opentelemetry` | 2 | [#101](https://github.com/PCBZ/job-scan/issues/101) |
 | 6 | **Offline evaluation**: score stored runs, per item and in aggregate | TypeScript evaluators (`score(item) → 0–1`) run by `npm run eval:runs` in a new **Evaluate** GitHub Actions workflow; results go to the job summary and an artifact | TypeScript (evaluators, script), GitHub Actions, Terraform (bootstrap: the workflow's identity and its read role) | 3 | [#102](https://github.com/PCBZ/job-scan/issues/102) |
 | 7 | **Version comparison** before and after a prompt, model or scoring change | Replay stored inputs through both versions, then `eval:runs` scores both and prints the difference | TypeScript (replay + script) | 3 | [#103](https://github.com/PCBZ/job-scan/issues/103) |
@@ -56,19 +56,18 @@ flowchart LR
   APP["Daily run<br/>(Function App, TypeScript)"]
   RR[("Run records<br/>(Blob)")]
   AI["Application Insights<br/>traces · metrics"]
-  AL["Alerts"]
   EV["Evaluate workflow<br/>(GitHub Actions, eval:runs)"]
   OUT["Job summary<br/>+ results artifact"]
   TRG["weekly schedule / manual run"]
 
   APP --> RR
-  APP --> AI --> AL
+  APP --> AI
   TRG --> EV
   RR --> EV --> OUT
 ```
 
 **Two loops:**
-- **Every run (online)**: the app writes its quality metrics to Application Insights, and alert rules fire on a drop.
+- **Every run (online)**: the app writes the runtime checks' counts to Application Insights, where they can be queried. No alerts: #100 was dropped as not worth its cost.
 - **On demand or weekly (offline)**: the Evaluate workflow runs `eval:runs`, which scores stored run records and writes the scores, and any comparison between two sets of runs, to the job summary and an artifact.
 
 **One language:** everything is TypeScript. The evaluators are deterministic rules, so they need neither a model nor a sandbox, and they share code with the runtime checks instead of copying them into Python (see §10 for why Foundry was dropped).
@@ -137,7 +136,7 @@ One `score(item) → number` (0–1) per evaluator, rules only:
 
 ---
 
-## 7. Online quality metrics and alerts
+## 7. Online quality metrics
 
 From the `run` record, each run logs metrics such as:
 - the misaligned-row rate per vendor;
@@ -146,7 +145,7 @@ From the `run` record, each run logs metrics such as:
 - dropped and unresolved counts;
 - 429s.
 
-Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoor's misaligned rows above 20%, or any unresolved problem two days running, catches a job board's layout change the day it happens.
+No alert rules (#100 was dropped as not worth its cost). The counts are in each run's `daily: done` line in Application Insights, to query when something looks off.
 
 ---
 
@@ -157,7 +156,6 @@ Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoo
 | `run-records` container + 90-day lifecycle rule | main stack (storage) | The app's identity already has Blob Data Owner on the group |
 | Foundry resource + project | main stack (done in v0.1.5, [#106](https://github.com/PCBZ/job-scan/pull/106)) | The model account was upgraded in place to AIServices with project `job-scan-eval`. Not used by this plan after the spike; whether to keep it is an open question |
 | The Evaluate workflow's identity: federated credential + Blob Data Reader on run records | bootstrap | Following #81: CD grants no roles. The operator's Foundry User role (#107) was only for the spike |
-| Alert rules | main stack | Need an action group, for example email |
 | Tracing exporter | app | No new resource |
 
 ---
@@ -193,7 +191,7 @@ Prices are list prices from the Azure Retail Prices API (USD, 2026-10).
 | Phase | Delivers | Depends on |
 |---|---|---|
 | 0. Spike ([#96](https://github.com/PCBZ/job-scan/issues/96)) | Section 10's answers (done) | — |
-| 1. Run records + online metrics + alerts | Daily quality signal and alerts, with no Foundry needed | — |
+| 1. Run records + online metrics | Daily quality signal in the run records and logs | — |
 | 2. Tracing | Per-call prompts and answers in Application Insights | — |
 | 3. Evaluators + `eval:runs` + Evaluate workflow | Offline scoring and version comparison | Phase 1 |
 | 4. Weekly schedule | Drift check on the past week's records | Phase 3 |
@@ -214,5 +212,4 @@ Prices are list prices from the Azure Retail Prices API (USD, 2026-10).
 ## 13. Open questions
 
 - **Labels later?** Mark each report's picks useful or not, to measure correctness eventually.
-- **Alert thresholds**: which metrics, and what values?
 - **Foundry project**: keep `job-scan-eval` (free, unused) for a later retry, or remove it and the operator's Foundry User role?
