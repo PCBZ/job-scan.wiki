@@ -138,12 +138,10 @@ One `score(item) → number` (0–1) per evaluator, rules only:
 
 ## 7. Online quality metrics
 
-From the `run` record, each run logs metrics such as:
-- the misaligned-row rate per vendor;
-- first-pass problem rate per check;
-- repair rounds;
-- dropped and unresolved counts;
-- 429s.
+Each run's `daily: done` line carries ([#99](https://github.com/PCBZ/job-scan/issues/99)):
+- rows extracted and dropped per vendor (their ratio is the misalignment rate);
+- per loop: repairs, first-pass problems and unresolved problems;
+- 429s, the SDK's retries included.
 
 No alert rules (#100 was dropped as not worth its cost). The counts are in each run's `daily: done` line in Application Insights, to query when something looks off.
 
