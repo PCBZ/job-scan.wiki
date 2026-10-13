@@ -1,6 +1,6 @@
 # job-scan: Evaluation Plan
 
-> Status: draft, pending review
+> Status: spike done ([#96](https://github.com/PCBZ/job-scan/issues/96)); offline evaluation moved from Foundry to TypeScript in GitHub Actions (§10)
 > Scope: score the daily workflow's output, compare versions on the same inputs, and notice when quality drops.
 > Related: [[Azure Functions Plan|Azure-Functions-Plan]] §3 (agentic workflow), §4 (model split).
 > Tracking: [M6 · Evaluation](https://github.com/PCBZ/job-scan/milestone/6); spike [#96](https://github.com/PCBZ/job-scan/issues/96).
@@ -39,11 +39,11 @@ The runtime checks are gates, so re-running them on the final output always pass
 | 2 | **Quality checks the runtime doesn't make**: fields copied verbatim, link matches title, no duplicates, every filter has a reason | Computed at the end of each run and stored in the run record | TypeScript (app) | 1 | [#98](https://github.com/PCBZ/job-scan/issues/98) |
 | 3 | **Online quality metrics**: first-pass problems per check and vendor, repair rounds, dropped and unresolved rows, 429s | Logged in the `daily: done` line from the runtime checks' existing results | TypeScript (app) | 1 | [#99](https://github.com/PCBZ/job-scan/issues/99) |
 | 4 | **Alerts** on a quality drop, e.g. a job board's layout change | Azure Monitor log alert rules on those metrics | Terraform | 1 | [#100](https://github.com/PCBZ/job-scan/issues/100) |
-| 5 | **Tracing**: every node and model call, with prompts and answers | OpenTelemetry to the existing Application Insights, viewed there or in Foundry | TypeScript (app), OTel packages | 2 | [#101](https://github.com/PCBZ/job-scan/issues/101) |
-| 6 | **Offline evaluation**: score stored runs, per item and in aggregate | Foundry code-based evaluators (`grade()` → 0–1), registered and run by a script | Python (`grade()` only), TypeScript (`@azure/ai-projects` script), Terraform (Foundry resource, project) | 3 | [#102](https://github.com/PCBZ/job-scan/issues/102) |
-| 7 | **Version comparison** before and after a prompt, model or scoring change | Replay stored inputs through both versions, then evaluate both in Foundry | TypeScript (replay + script), Foundry | 3 | [#103](https://github.com/PCBZ/job-scan/issues/103) |
-| 8 | **Stability**: the same input gives the same picks | Replay an input twice; an evaluator scores top-pick overlap | Python (`grade()`), TypeScript (replay) | 3 | [#104](https://github.com/PCBZ/job-scan/issues/104) |
-| 9 | **Weekly drift check** on the past week's runs | Scheduled run of `eval:foundry` | GitHub Actions (or a Foundry schedule, per the spike) | 4 | [#105](https://github.com/PCBZ/job-scan/issues/105) |
+| 5 | **Tracing**: every node and model call, with prompts and answers | Hand-written OpenTelemetry spans around `ModelClient` and each graph node, exported to the existing Application Insights | TypeScript (app), `@azure/monitor-opentelemetry` | 2 | [#101](https://github.com/PCBZ/job-scan/issues/101) |
+| 6 | **Offline evaluation**: score stored runs, per item and in aggregate | TypeScript evaluators (`score(item) → 0–1`) run by `npm run eval:runs` in a new **Evaluate** GitHub Actions workflow; results go to the job summary and an artifact | TypeScript (evaluators, script), GitHub Actions, Terraform (bootstrap: the workflow's identity and its read role) | 3 | [#102](https://github.com/PCBZ/job-scan/issues/102) |
+| 7 | **Version comparison** before and after a prompt, model or scoring change | Replay stored inputs through both versions, then `eval:runs` scores both and prints the difference | TypeScript (replay + script) | 3 | [#103](https://github.com/PCBZ/job-scan/issues/103) |
+| 8 | **Stability**: the same input gives the same picks | Replay an input twice; an evaluator scores top-pick overlap | TypeScript (evaluator, replay) | 3 | [#104](https://github.com/PCBZ/job-scan/issues/104) |
+| 9 | **Weekly drift check** on the past week's runs | A weekly `schedule` trigger on the Evaluate workflow | GitHub Actions | 4 | [#105](https://github.com/PCBZ/job-scan/issues/105) |
 
 Out of scope: correctness of recommendations (needs labels), and subjective quality (LLM-as-judge).
 
@@ -57,23 +57,21 @@ flowchart LR
   RR[("Run records<br/>(Blob)")]
   AI["Application Insights<br/>traces · metrics"]
   AL["Alerts"]
-  SC["eval:foundry<br/>(TypeScript script)"]
-  FD["Microsoft Foundry<br/>Python evaluators · runs · compare"]
-  TRG["GitHub Actions / operator"]
+  EV["Evaluate workflow<br/>(GitHub Actions, eval:runs)"]
+  OUT["Job summary<br/>+ results artifact"]
+  TRG["weekly schedule / manual run"]
 
   APP --> RR
   APP --> AI --> AL
-  TRG --> SC
-  RR --> SC --> FD
+  TRG --> EV
+  RR --> EV --> OUT
 ```
 
 **Two loops:**
-- **Every run (online)**: the app writes its quality metrics to Application Insights, and alert rules fire on a drop. Nothing here depends on Foundry.
-- **On demand or weekly (offline)**: `eval:foundry` scores stored run records with code-based evaluators in Foundry, and the portal compares runs before and after a change.
+- **Every run (online)**: the app writes its quality metrics to Application Insights, and alert rules fire on a drop.
+- **On demand or weekly (offline)**: the Evaluate workflow runs `eval:runs`, which scores stored run records and writes the scores, and any comparison between two sets of runs, to the job summary and an artifact.
 
-**Languages:**
-- **Python**: only the `grade()` functions, because Foundry runs them in its own sandbox (Python only, no network, a fixed set of packages).
-- **TypeScript**: everything else. That covers the run records, the metrics, registering evaluators (each `.py` file is submitted as `code_text`), uploading datasets and starting runs.
+**One language:** everything is TypeScript. The evaluators are deterministic rules, so they need neither a model nor a sandbox, and they share code with the runtime checks instead of copying them into Python (see §10 for why Foundry was dropped).
 
 ---
 
@@ -88,7 +86,7 @@ At the end of each run, the app writes one JSONL file to a new **private** conta
 | `pick` | posting, score, variant, fit and gap quotes, the chosen resume's text | quote checks, stability |
 | `run` | first-pass problems per check and per vendor, repair rounds per loop, dropped rows, unresolved problems, tokens, latency, 429s, `throttledMs` | run-metric evaluators |
 
-- **Privacy**: records hold real mail and resume text. They stay in our storage account and in our Foundry project, both in our subscription, and never in the repo.
+- **Privacy**: records hold real mail and resume text. They stay in our storage account, in our subscription, and never in the repo. The Evaluate workflow reads them on a runner but publishes only ids and numbers: the repo is public, so its job summaries, logs and artifacts can be read by anyone.
 - **Retention**: a storage lifecycle rule deletes records after 90 days, matching the seen-message retention.
 - **The `run` record's metrics** also go to Application Insights in the `daily: done` line, for the online loop.
 
@@ -100,10 +98,10 @@ New checks that the runtime doesn't make, computed in TypeScript and also stored
 
 ---
 
-## 5. Foundry evaluation (offline)
+## 5. Offline evaluation (TypeScript, GitHub Actions)
 
-### Evaluators (`functions/evaluators/*.py`)
-One `grade(sample, item) -> float` per file, rules only:
+### Evaluators (`functions/src/eval/runs/*.ts`)
+One `score(item) → number` (0–1) per evaluator, rules only:
 
 | Evaluator | Item | Score |
 |---|---|---|
@@ -115,20 +113,26 @@ One `grade(sample, item) -> float` per file, rules only:
 | `stability` | a pair of runs on the same input | Overlap of the top picks (Jaccard) |
 
 ### Running it
-`npm run eval:foundry -- <records…>`:
-1. registers or updates the evaluators from the `.py` files;
-2. uploads the chosen run records as a dataset;
-3. starts an evaluation run and prints the portal link.
+`npm run eval:runs -- <records…> [--against <records…>]`:
+1. reads the chosen run records from Blob (or local files);
+2. scores every item, then aggregates per evaluator, per vendor and per run;
+3. prints a Markdown table and writes `results.json`; with `--against`, adds each score's change.
 
-- **Comparing versions**: replay stored inputs through two versions (before and after a prompt, model or scoring change), record both, and evaluate both. The portal shows them side by side.
-- **Schedule**: a weekly GitHub Actions job evaluates the past week's records. A Foundry schedule (`beta.schedules`) is the alternative, to be checked in the spike.
+### The Evaluate workflow (`.github/workflows/eval.yml`)
+- **Triggers**: `workflow_dispatch` (choose the runs, or two sets to compare) and a weekly `schedule` over the past seven days' records.
+- **Auth**: OIDC into its own federated credential, which gives read-only access to the run-records container. It has no other roles, and CD's identity stays tag-only.
+- **Output**: the Markdown table in the job summary, and `results.json` as an artifact (90-day retention), so weeks can be compared. Both carry only evaluator names, vendors, run and item ids, and scores, never record text: the repo is public, so anyone can read them. A test fails if an output row holds a string field other than those.
+- **Cost**: no model calls; GitHub-hosted minutes only.
+
+- **Comparing versions**: replay stored inputs through two versions (before and after a prompt, model or scoring change), record both, then run the workflow with `--against`.
 
 ---
 
 ## 6. Tracing
 
 - **What**: OpenTelemetry spans for the run, each LangGraph node (with its repair turn) and each model call. A model call's span carries the deployment, tokens, latency, status and the prompt and answer.
-- **Where**: exported to the existing Application Insights and viewed there or in Foundry's tracing view. Prompts stay in our workspace (30-day default retention).
+- **How**: hand-written spans in `ModelClient` and around each node, exported by `@azure/monitor-opentelemetry`. Every model call already passes through `ModelClient`, so this is a few lines. Auto-instrumentation was ruled out in the spike: `@opentelemetry/instrumentation-openai` only patches openai `<7` (we use 7.28), and require-hook patching under ESM in the Functions worker can't be relied on.
+- **Where**: exported to the existing Application Insights and viewed there. Prompts stay in our workspace (30-day default retention).
 - **Done when**: one run's call tree, with every model call's prompt and answer, opens in the portal.
 
 ---
@@ -151,8 +155,8 @@ Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoo
 | Piece | Where | Notes |
 |---|---|---|
 | `run-records` container + 90-day lifecycle rule | main stack (storage) | The app's identity already has Blob Data Owner on the group |
-| Foundry resource + project | **to decide in the spike**: bootstrap or main | Today's model sits in an Azure OpenAI account (`kind = "OpenAI"`); Foundry needs an AI Services resource with a project. Either new, or an in-place upgrade in the portal, which isn't Terraform-managed |
-| Roles for the operator and CI on the project | bootstrap | Following #81: CD grants no roles |
+| Foundry resource + project | main stack (done in v0.1.5, [#106](https://github.com/PCBZ/job-scan/pull/106)) | The model account was upgraded in place to AIServices with project `job-scan-eval`. Not used by this plan after the spike; whether to keep it is an open question |
+| The Evaluate workflow's identity: federated credential + Blob Data Reader on run records | bootstrap | Following #81: CD grants no roles. The operator's Foundry User role (#107) was only for the spike |
 | Alert rules | main stack | Need an action group, for example email |
 | Tracing exporter | app | No new resource |
 
@@ -162,9 +166,9 @@ Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoo
 
 | Item | Cost |
 |---|---|
-| Foundry resource / project | No fixed fee |
-| Code-based evaluators | No model calls. Foundry still asks for a `deployment_name` to orchestrate the run |
-| Tracing | No Foundry charge. Log Analytics gives 5 GB/month free, then $2.76/GB (Canada Central); one run's prompts and answers are ≈ 7 MB |
+| Foundry resource / project | No fixed fee; unused |
+| Offline evaluation | No model calls; GitHub Actions minutes |
+| Tracing | Log Analytics gives 5 GB/month free, then $2.76/GB (Canada Central); one run's prompts and answers are ≈ 7 MB |
 | Run records | A few MB a month in Blob storage |
 | Replays for version comparison | Model tokens: ≈ $1–2 for a backlog-sized day at gpt-5.4-mini prices ($0.75 per 1M input, $4.50 per 1M output) |
 
@@ -172,13 +176,15 @@ Prices are list prices from the Azure Retail Prices API (USD, 2026-10).
 
 ---
 
-## 10. Spike before building
+## 10. Spike results ([#96](https://github.com/PCBZ/job-scan/issues/96), 2026-10-13)
 
-Verify, without committing code, and write the results back here:
-1. **Terraform**: azurerm's support for a Foundry resource and project, and whether the existing gpt-5.4-mini deployment can serve as `deployment_name`.
-2. **JS SDK**: `@azure/ai-projects` can create a code-based evaluator (`definition.type = "code"`, `code_text`), upload a dataset and start a run. If it can't, the orchestration script falls back to Python, and the `grade()` files don't change.
-3. **Region**: Canada Central supports evaluation runs.
-4. **Tracing**: which OpenTelemetry instrumentation covers LangGraph.js and the `openai` SDK in the Functions Node worker.
+1. **Terraform**: azurerm 5.8 changes an account's `kind` between `OpenAI` and `AIServices` in place, and `azurerm_cognitive_account_project` creates a project (`project_management_enabled` needs a system-assigned identity). Applied in v0.1.5: deployment, endpoint and roles unchanged. The built-in role once called Azure AI User is now **Foundry User**.
+2. **JS SDK**: `@azure/ai-projects` 2.8.0 creates a code-based evaluator, creates an eval, runs it over inline JSONL, lists the output items and cleans up. It pins openai `^6`, so it couldn't share a package with the app (openai 7.28).
+3. **Region**: Canada Central accepts batch evaluation runs, **but the code-evaluator sandbox never graded a row**. Every item returned "An error occurred during grading" after about 120 s, the sandbox's per-call limit. This happened for our evaluator and for Microsoft's own sample, with the documented `continuous` metric and `deployment_name` / numeric `pass_threshold` parameters. Other quirks: the JS sample declares `pass_threshold` with the wrong type, and a just-created evaluator can 404 for about 10 s.
+4. **Tracing**: hand-written spans (§6). `@arizeai/openinference-instrumentation-openai` (openai `^7`) and `-langchain` (`@langchain/core ^1`) exist, but they depend on require hooks.
+5. **Schedule**: GitHub Actions. Foundry's `beta.schedules` (Cron or Recurrence, `EvaluationScheduleTask`) only reruns an existing eval and can't gather the week's records first.
+
+**Decision**: offline evaluation is TypeScript in a GitHub Actions workflow (§5). Because the evaluators are deterministic rules, Foundry added a Python copy of them, a separate package and a preview service, and gave nothing back except its portal view.
 
 ---
 
@@ -186,10 +192,10 @@ Verify, without committing code, and write the results back here:
 
 | Phase | Delivers | Depends on |
 |---|---|---|
-| 0. Spike ([#96](https://github.com/PCBZ/job-scan/issues/96)) | Section 10's answers | — |
+| 0. Spike ([#96](https://github.com/PCBZ/job-scan/issues/96)) | Section 10's answers (done) | — |
 | 1. Run records + online metrics + alerts | Daily quality signal and alerts, with no Foundry needed | — |
-| 2. Tracing | Per-call prompts and answers in the portal | Spike 4 |
-| 3. Foundry evaluators + `eval:foundry` | Offline scoring and version comparison in the portal | Spikes 1–3, phase 1 |
+| 2. Tracing | Per-call prompts and answers in Application Insights | — |
+| 3. Evaluators + `eval:runs` + Evaluate workflow | Offline scoring and version comparison | Phase 1 |
 | 4. Weekly schedule | Drift check on the past week's records | Phase 3 |
 
 ---
@@ -199,10 +205,9 @@ Verify, without committing code, and write the results back here:
 | Risk | Mitigation |
 |---|---|
 | Metrics without labels miss "wrong but well-formed" picks | Accept for now. A few minutes a week marking report picks useful or not would build a small labelled set later |
-| Foundry custom evaluators and schedules are preview (no SLA) | The online loop (phase 1) doesn't depend on Foundry |
 | Model nondeterminism blurs comparisons | Replay each input more than once when a change is close; compare distributions |
 | Real mail and resumes in run records | Private container, 90-day lifecycle, our subscription only; never the repo |
-| Python and TypeScript drift on shared rules | Rules live in TypeScript; the Python `grade()` functions only turn stored results into scores, except the few rules that read text directly, like `verbatim_fields` |
+| Record text leaking through the public repo's Actions output | `eval:runs` emits ids and scores only, enforced by a test; it never logs record content |
 
 ---
 
@@ -210,5 +215,4 @@ Verify, without committing code, and write the results back here:
 
 - **Labels later?** Mark each report's picks useful or not, to measure correctness eventually.
 - **Alert thresholds**: which metrics, and what values?
-- **Schedule**: GitHub Actions or a Foundry schedule?
-- **Foundry resource**: new, or upgrade the existing Azure OpenAI account?
+- **Foundry project**: keep `job-scan-eval` (free, unused) for a later retry, or remove it and the operator's Foundry User role?
