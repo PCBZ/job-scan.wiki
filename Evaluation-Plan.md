@@ -1,144 +1,218 @@
 # job-scan: Evaluation Plan
 
 > Status: draft, pending review
-> Scope: measure how well the daily workflow does its job, from mail to report, and catch regressions before a release ships them.
+> Scope: score the daily workflow's output, compare versions on the same inputs, and notice when quality drops.
 > Related: [[Azure Functions Plan|Azure-Functions-Plan]] §3 (agentic workflow), §4 (model split).
 
 ---
 
-## 1. Goal
+## 1. Goal and limits
 
-Answer three questions with numbers instead of impressions:
+### What this plan measures
+Whether the output is **faithful, well-formed, stable and efficient**:
+- **Faithful**: no field, quote or number that isn't in its source.
+- **Well-formed**: rows stay aligned, links match their posting, there are no duplicates, and every filtered posting carries a reason.
+- **Stable**: the same input gives the same picks.
+- **Efficient**: tokens, latency, repair rounds and 429s.
 
-1. **Is it right?** Are the postings extracted correctly? Do the right ones reach the top picks? Are filtered postings filtered for the right reason, and suspicious mail flagged?
-2. **Did a change help?** For a prompt edit, a model swap or a scoring tweak, compare before and after on the same inputs.
-3. **Is it drifting?** When a job board changes its alert layout, extraction quality drops quietly. Notice it.
+### What it can't measure
+- **Correctness of recommendations**: "should this posting have been a top pick?" needs labels, and there's no labelled dataset. The only labelled data is the synthetic extraction and suspicious-mail fixtures in the repo.
+- **Subjective quality** ("is this explanation good?"): LLM-as-judge is out of scope by decision.
 
-What exists today, and what's missing:
-
+### What exists today
 | Today | Gap |
 |---|---|
-| Runtime checks in the graph (`validate`, `verify_judgements`, `verify_explanations`): deterministic, each sends failures back to the model | They gate one run; they don't score quality across runs |
-| Live evals per component (`npm run eval:extract`, `eval:judge`, `eval:jev`) on synthetic fixtures | No end-to-end eval, no ground truth for "should this be a top pick", no history |
-| `daily: done {…}` per run, with tokens per node and `throttledMs`; Azure OpenAI platform metrics | No view of each model call's prompt and answer |
+| Runtime checks in the graph (`validate`, `verify_judgements`, `verify_explanations`). They gate one run: a failure goes back to the model, and what still fails is dropped or reported | Their results aren't kept, so first-pass quality and repair cost are invisible across runs |
+| Component live evals on synthetic fixtures (`eval:extract`, `eval:judge`, `eval:jev`) | No evaluation of real runs, and no comparison between versions |
+| `daily: done {…}`: tokens per node and `throttledMs`. Azure OpenAI platform metrics: tokens, requests, 429s | No per-call view of prompts and answers |
+
+The runtime checks are gates, so re-running them on the final output always passes. The signal is in **what happened during the run**, not in the output that survived.
 
 ---
 
-## 2. Approach: four phases, each useful on its own
+## 2. Architecture
 
-| Phase | What | Needs Foundry | Cost |
-|---|---|---|---|
-| **1. Tracing** | OpenTelemetry spans for every graph node and model call, exported to the existing Application Insights | No | ≈ $0: well inside Log Analytics' 5 GB/month free ingestion |
-| **2. Dataset + code evaluators** | A labelled dataset of mail days; a harness that runs the real workflow on it and scores the output with deterministic evaluators; a results file per run, compared with a baseline | No | Model tokens only: ≈ $1–2 per full dataset run |
-| **3. Foundry evaluation** | Upload each harness run to Microsoft Foundry as an evaluation run, adding LLM-judge evaluators (Rubric, Groundedness) and comparison in the portal | Yes | Judge tokens at our model's price: ≈ $0.20–0.30 per run |
-| **4. Scheduled + continuous** | A scheduled dataset run to detect drift, and sampled scoring of production runs, with an Azure Monitor alert below a threshold | Yes | ≈ < $1/month at a few samples a day |
+```mermaid
+flowchart LR
+  subgraph App["Function App: daily (TypeScript)"]
+    WF["LangGraph workflow<br/>extract ⇄ validate · judge ⇄ verify · explain ⇄ verify"]
+    QM["Run record + quality metrics<br/>first-pass problems · repair rounds · dropped · unresolved<br/>+ new checks: verbatim fields · link/title · duplicates · filter reasons"]
+    WF --> QM
+  end
 
-Phases 1 and 2 don't depend on Foundry. Stopping after them still gives traces and a regression score.
+  subgraph Storage["Storage account"]
+    RR[("run-records<br/>(private container, JSONL per run)")]
+  end
+
+  subgraph Monitor["Azure Monitor"]
+    AI["Application Insights<br/>traces (OpenTelemetry) · daily: done metrics"]
+    AL["Alert rules<br/>e.g. misaligned rows > 20%"]
+    AI --> AL
+  end
+
+  subgraph Foundry["Microsoft Foundry project"]
+    EV["Code-based evaluators<br/>Python grade() → 0.0–1.0"]
+    RUN["Evaluation runs<br/>per-item scores · compare runs"]
+    TR["Tracing view"]
+    EV --> RUN
+  end
+
+  subgraph Eval["eval:foundry (TypeScript, @azure/ai-projects)"]
+    SC["Register evaluators from functions/evaluators/*.py<br/>Upload run records as a dataset<br/>Start a run · print the report link"]
+  end
+
+  QM -->|write| RR
+  WF -->|spans| AI
+  QM -->|summary| AI
+  AI -.->|read| TR
+  RR -->|read| SC
+  SC -->|create / run| EV
+  GH["GitHub Actions<br/>weekly, or before a release"] -->|run| SC
+  OP["Operator<br/>after a prompt or model change"] -->|run| SC
+```
+
+**Two loops:**
+- **Every run (online)**: the app writes its quality metrics to Application Insights, and alert rules fire on a drop. Nothing here depends on Foundry.
+- **On demand or weekly (offline)**: `eval:foundry` scores stored run records with code-based evaluators in Foundry, and the portal compares runs before and after a change.
+
+**Languages:**
+- **Python**: only the `grade()` functions, because Foundry runs them in its own sandbox (Python only, no network, a fixed set of packages).
+- **TypeScript**: everything else. That covers the run records, the metrics, registering evaluators (each `.py` file is submitted as `code_text`), uploading datasets and starting runs.
 
 ---
 
-## 3. Phase 1: tracing
+## 3. Run records (app, TypeScript)
 
-- **Instrumentation**: the Azure Monitor OpenTelemetry distro for Node, with spans for:
-  - the run (`daily`);
-  - each LangGraph node, carrying its loop turn for repair rounds;
-  - each model call: model, deployment, input and output tokens, latency, status (429s included), and the prompt and response.
-- **Export**: to the existing Application Insights. Foundry's tracing view reads the same data, and the docs list LangGraph among the supported frameworks.
-- **Privacy**: prompts carry real mail and resume text, and they stay in our own Application Insights. Retention follows the workspace (30 days by default).
-- **To verify in a spike first**:
-  - which instrumentation packages cover LangGraph.js and the `openai` SDK under the Functions Node worker;
-  - whether host.json's OpenTelemetry mode is needed;
-  - how large the traces are.
-- **Done when**: one run's full call tree, with each model call's prompt and answer, can be opened in the portal.
+At the end of each run, the app writes one JSONL file to a new **private** container, `run-records/<day>.jsonl`. Each line is a record of one kind:
 
----
-
-## 4. Phase 2: dataset and code evaluators
-
-### Dataset
-A **case** is one mail day: the fetched messages, the resume variants and the config profile. Labels:
-
-| Label | Per | Used by |
+| Record | Fields | Used by |
 |---|---|---|
-| Expected rows (title, company, location, salary, link) | message | extraction accuracy |
-| `should_recommend`: yes / no / either | posting | top-pick precision and recall |
-| Expected gate and reason, when filtered | posting | gate correctness |
-| `suspicious`: kind, or none | message | suspicious precision and recall |
+| `posting` | vendor, message id, the extracted fields, the message's cleaned text and links | verbatim fields, link/title, duplicates |
+| `filtered` | posting, gate, reason | filter reasons |
+| `pick` | posting, score, variant, fit and gap quotes, the chosen resume's text | quote checks, stability |
+| `run` | first-pass problems per check and per vendor, repair rounds per loop, dropped rows, unresolved problems, tokens, latency, 429s, `throttledMs` | run-metric evaluators |
 
-- **Synthetic cases** (vendor layouts, an injection, a fee scam; the existing fixtures grow into these) live in the repo and can run in CI.
-- **Real cases** come from captured production runs, labelled by hand, and stay **private**: a private blob container, never the public repo.
+- **Privacy**: records hold real mail and resume text. They stay in our storage account and in our Foundry project, both in our subscription, and never in the repo.
+- **Retention**: a storage lifecycle rule deletes records after 90 days, matching the seen-message retention.
+- **The `run` record's metrics** also go to Application Insights in the `daily: done` line, for the online loop.
 
-### Harness
-`npm run eval:workflow` runs the real graph, with the real model and fake effects (no delivery, no state writes), over every case. It writes a results file: every node's output, the evaluator scores, tokens, latency and repair counts.
+New checks that the runtime doesn't make, computed in TypeScript and also stored per record:
+- **Verbatim fields**: salary, location and posted age appear in the message text.
+- **Link/title**: the chosen link's text matches the posting's title.
+- **Duplicates**: no posting fingerprint repeats within a run.
+- **Filter reasons**: every filtered posting has a non-empty reason that fits its gate.
 
-### Evaluators (code, deterministic)
-| Evaluator | Measures |
+---
+
+## 4. Foundry evaluation (offline)
+
+### Evaluators (`functions/evaluators/*.py`)
+One `grade(sample, item) -> float` per file, rules only:
+
+| Evaluator | Item | Score |
+|---|---|---|
+| `verbatim_fields` | `posting` | Share of non-empty fields found verbatim in the message |
+| `link_matches_title` | `posting` | 1 if the link text matches the title, else 0 |
+| `filter_reason` | `filtered` | 1 if the reason is non-empty and fits the gate |
+| `first_pass` | `run` | 1 − first-pass problems ÷ rows, per check |
+| `repair_cost` | `run` | Decreases with repair rounds and repair tokens |
+| `stability` | a pair of runs on the same input | Overlap of the top picks (Jaccard) |
+
+### Running it
+`npm run eval:foundry -- <records…>`:
+1. registers or updates the evaluators from the `.py` files;
+2. uploads the chosen run records as a dataset;
+3. starts an evaluation run and prints the portal link.
+
+- **Comparing versions**: replay stored inputs through two versions (before and after a prompt, model or scoring change), record both, and evaluate both. The portal shows them side by side.
+- **Schedule**: a weekly GitHub Actions job evaluates the past week's records. A Foundry schedule (`beta.schedules`) is the alternative, to be checked in the spike.
+
+---
+
+## 5. Tracing
+
+- **What**: OpenTelemetry spans for the run, each LangGraph node (with its repair turn) and each model call. A model call's span carries the deployment, tokens, latency, status and the prompt and answer.
+- **Where**: exported to the existing Application Insights and viewed there or in Foundry's tracing view. Prompts stay in our workspace (30-day default retention).
+- **Done when**: one run's call tree, with every model call's prompt and answer, opens in the portal.
+
+---
+
+## 6. Online quality metrics and alerts
+
+From the `run` record, each run logs metrics such as:
+- the misaligned-row rate per vendor;
+- first-pass problem rate per check;
+- repair rounds;
+- dropped and unresolved counts;
+- 429s.
+
+Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoor's misaligned rows above 20%, or any unresolved problem two days running, catches a job board's layout change the day it happens.
+
+---
+
+## 7. Infrastructure
+
+| Piece | Where | Notes |
+|---|---|---|
+| `run-records` container + 90-day lifecycle rule | main stack (storage) | The app's identity already has Blob Data Owner on the group |
+| Foundry resource + project | **to decide in the spike**: bootstrap or main | Today's model sits in an Azure OpenAI account (`kind = "OpenAI"`); Foundry needs an AI Services resource with a project. Either new, or an in-place upgrade in the portal, which isn't Terraform-managed |
+| Roles for the operator and CI on the project | bootstrap | Following #81: CD grants no roles |
+| Alert rules | main stack | Need an action group, for example email |
+| Tracing exporter | app | No new resource |
+
+---
+
+## 8. Costs
+
+| Item | Cost |
 |---|---|
-| Extraction accuracy | Field-level match against expected rows; row recall; misaligned-row rate per vendor |
-| Gate correctness | Expected gate and reason vs the actual ones |
-| Top-pick precision@N / recall | `should_recommend` labels vs the picks |
-| Grounding | Every fit, gap and suspicious quote appears in its source (already enforced at runtime; scored here as a rate) |
-| Suspicious precision / recall | Flags vs labels |
-| Efficiency | Tokens, latency, repair rounds and 429s per case |
-
-- **Comparison**: each run is diffed against a stored baseline, by score and by case.
-- **Done when**: one command scores the dataset and says which cases got better or worse than the baseline.
-
----
-
-## 5. Phase 3: Microsoft Foundry evaluation
-
-- **Resource**: a Foundry resource and project. Ours is an Azure OpenAI account (`kind = "OpenAI"`); Foundry needs an AI Services resource with a project. It goes in `infra/bootstrap` with its role assignments, following the split in #81. **To verify**: azurerm's support for the Foundry resource and project, and whether the existing deployment can serve as the judge.
-- **SDK**: `@azure/ai-projects` (JavaScript, 2.8.0) exposes evaluations, evaluators and schedules, so the harness can create runs without Python.
-- **Evaluators**:
-  - Phase 2's code evaluators, as custom evaluators (preview);
-  - **Rubric** (LLM judge, weighted criteria), for explanation quality: specific, honest about gaps, no overclaiming;
-  - **Groundedness**, for fit and gap text against the posting and resume;
-  - **Indirect Attack (XPIA)**, on the injection cases only, occasionally: whether the model acted on instructions in mail.
-- **Done when**: two harness runs can be compared side by side in the Foundry portal.
-
----
-
-## 6. Phase 4: scheduled and continuous
-
-- **Scheduled evaluation**: the dataset runs weekly, and a drop below the baseline raises an Azure Monitor alert.
-- **Continuous evaluation**: a few production runs a day get the LLM-judge evaluators. Ground truth isn't available for those, so the code evaluators don't apply.
-- **Optional release gate**: CD runs the synthetic cases and stops a release below a threshold.
-
----
-
-## 7. Costs
+| Foundry resource / project | No fixed fee |
+| Code-based evaluators | No model calls. Foundry still asks for a `deployment_name` to orchestrate the run |
+| Tracing | No Foundry charge. Log Analytics gives 5 GB/month free, then $2.76/GB (Canada Central); one run's prompts and answers are ≈ 7 MB |
+| Run records | A few MB a month in Blob storage |
+| Replays for version comparison | Model tokens: ≈ $1–2 for a backlog-sized day at gpt-5.4-mini prices ($0.75 per 1M input, $4.50 per 1M output) |
 
 Prices are list prices from the Azure Retail Prices API (USD, 2026-10).
 
-| Item | Price |
-|---|---|
-| Foundry resource / project | No fixed fee; usage only |
-| Tracing, monitoring dashboards | No Foundry charge; Application Insights / Log Analytics apply |
-| Log Analytics ingestion (Canada Central) | First 5 GB/month free, then $2.76/GB; retention beyond the free period $0.12/GB/month |
-| Quality evaluators (LLM judge) | Our deployment's tokens, no surcharge: gpt-5.4-mini Global Standard is $0.75 per 1M input, $0.075 cached, and $4.50 per 1M output |
-| Safety / red-teaming evaluators | $0.02 per 1K input ($20/1M), $0.06 per 1K output ($60/1M) |
+---
 
-For scale, 2026-10-12's first full run (a backlog) used 1.69M input and 0.13M output tokens, ≈ $1.86.
+## 9. Spike before building
+
+Verify, without committing code, and write the results back here:
+1. **Terraform**: azurerm's support for a Foundry resource and project, and whether the existing gpt-5.4-mini deployment can serve as `deployment_name`.
+2. **JS SDK**: `@azure/ai-projects` can create a code-based evaluator (`definition.type = "code"`, `code_text`), upload a dataset and start a run. If it can't, the orchestration script falls back to Python, and the `grade()` files don't change.
+3. **Region**: Canada Central supports evaluation runs.
+4. **Tracing**: which OpenTelemetry instrumentation covers LangGraph.js and the `openai` SDK in the Functions Node worker.
 
 ---
 
-## 8. Risks
+## 10. Phases
+
+| Phase | Delivers | Depends on |
+|---|---|---|
+| 0. Spike | Section 9's answers | — |
+| 1. Run records + online metrics + alerts | Daily quality signal and alerts, with no Foundry needed | — |
+| 2. Tracing | Per-call prompts and answers in the portal | Spike 4 |
+| 3. Foundry evaluators + `eval:foundry` | Offline scoring and version comparison in the portal | Spikes 1–3, phase 1 |
+| 4. Weekly schedule | Drift check on the past week's records | Phase 3 |
+
+---
+
+## 11. Risks
 
 | Risk | Mitigation |
 |---|---|
-| Labels take effort, and a small dataset misleads | Start with synthetic cases plus a handful of labelled real days; grow from runs that went wrong |
-| LLM-judge scores are noisy | Prefer code evaluators; calibrate judge rubrics against a few hand-scored cases; read the judge's reasoning |
-| Real mail in traces and datasets | Traces stay in our Application Insights; real cases stay in private storage, never the repo |
-| Many Foundry evaluators are preview (no SLA) | Phases 1–2 don't depend on them |
-| Model nondeterminism blurs comparisons | Run each case more than once when a change is close; compare distributions, not single runs |
+| Metrics without labels miss "wrong but well-formed" picks | Accept for now. A few minutes a week marking report picks useful or not would build a small labelled set later |
+| Foundry custom evaluators and schedules are preview (no SLA) | The online loop (phase 1) doesn't depend on Foundry |
+| Model nondeterminism blurs comparisons | Replay each input more than once when a change is close; compare distributions |
+| Real mail and resumes in run records | Private container, 90-day lifecycle, our subscription only; never the repo |
+| Python and TypeScript drift on shared rules | Rules live in TypeScript; the Python `grade()` functions only turn stored results into scores, except the few rules that read text directly, like `verbatim_fields` |
 
 ---
 
-## 9. Open questions
+## 12. Open questions
 
-- **Dataset source**: synthetic only, or real days too? How many real days, labelled by whom?
-- **`should_recommend`**: yes/no only, or also "either", for postings that are fine but not top-5?
-- **Cadence**: run the dataset per release, weekly, or both?
-- **Release gate**: should CD block a release on the synthetic score?
-- **Stopping point**: phases 1–2 only, or through Foundry (3–4)?
+- **Labels later?** Mark each report's picks useful or not, to measure correctness eventually.
+- **Alert thresholds**: which metrics, and what values?
+- **Schedule**: GitHub Actions or a Foundry schedule?
+- **Foundry resource**: new, or upgrade the existing Azure OpenAI account?
