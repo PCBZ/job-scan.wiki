@@ -3,6 +3,7 @@
 > Status: draft, pending review
 > Scope: score the daily workflow's output, compare versions on the same inputs, and notice when quality drops.
 > Related: [[Azure Functions Plan|Azure-Functions-Plan]] §3 (agentic workflow), §4 (model split).
+> Tracking: [M6 · Evaluation](https://github.com/PCBZ/job-scan/milestone/6); spike [#96](https://github.com/PCBZ/job-scan/issues/96).
 
 ---
 
@@ -32,17 +33,17 @@ The runtime checks are gates, so re-running them on the final output always pass
 
 ## 2. Features in this milestone
 
-| # | Feature | Approach | Built with | Phase |
-|---|---|---|---|---|
-| 1 | **Run records**: each run's postings, filtered postings, picks and run metrics, kept for evaluation | The app writes one JSONL file per run to a private container, deleted after 90 days | TypeScript (app), Terraform (container, lifecycle rule) | 1 |
-| 2 | **Quality checks the runtime doesn't make**: fields copied verbatim, link matches title, no duplicates, every filter has a reason | Computed at the end of each run and stored in the run record | TypeScript (app) | 1 |
-| 3 | **Online quality metrics**: first-pass problems per check and vendor, repair rounds, dropped and unresolved rows, 429s | Logged in the `daily: done` line from the runtime checks' existing results | TypeScript (app) | 1 |
-| 4 | **Alerts** on a quality drop, e.g. a job board's layout change | Azure Monitor log alert rules on those metrics | Terraform | 1 |
-| 5 | **Tracing**: every node and model call, with prompts and answers | OpenTelemetry to the existing Application Insights, viewed there or in Foundry | TypeScript (app), OTel packages | 2 |
-| 6 | **Offline evaluation**: score stored runs, per item and in aggregate | Foundry code-based evaluators (`grade()` → 0–1), registered and run by a script | Python (`grade()` only), TypeScript (`@azure/ai-projects` script), Terraform (Foundry resource, project) | 3 |
-| 7 | **Version comparison** before and after a prompt, model or scoring change | Replay stored inputs through both versions, then evaluate both in Foundry | TypeScript (replay + script), Foundry | 3 |
-| 8 | **Stability**: the same input gives the same picks | Replay an input twice; an evaluator scores top-pick overlap | Python (`grade()`), TypeScript (replay) | 3 |
-| 9 | **Weekly drift check** on the past week's runs | Scheduled run of `eval:foundry` | GitHub Actions (or a Foundry schedule, per the spike) | 4 |
+| # | Feature | Approach | Built with | Phase | Issue |
+|---|---|---|---|---|---|
+| 1 | **Run records**: each run's postings, filtered postings, picks and run metrics, kept for evaluation | The app writes one JSONL file per run to a private container, deleted after 90 days | TypeScript (app), Terraform (container, lifecycle rule) | 1 | [#97](https://github.com/PCBZ/job-scan/issues/97) |
+| 2 | **Quality checks the runtime doesn't make**: fields copied verbatim, link matches title, no duplicates, every filter has a reason | Computed at the end of each run and stored in the run record | TypeScript (app) | 1 | [#98](https://github.com/PCBZ/job-scan/issues/98) |
+| 3 | **Online quality metrics**: first-pass problems per check and vendor, repair rounds, dropped and unresolved rows, 429s | Logged in the `daily: done` line from the runtime checks' existing results | TypeScript (app) | 1 | [#99](https://github.com/PCBZ/job-scan/issues/99) |
+| 4 | **Alerts** on a quality drop, e.g. a job board's layout change | Azure Monitor log alert rules on those metrics | Terraform | 1 | [#100](https://github.com/PCBZ/job-scan/issues/100) |
+| 5 | **Tracing**: every node and model call, with prompts and answers | OpenTelemetry to the existing Application Insights, viewed there or in Foundry | TypeScript (app), OTel packages | 2 | [#101](https://github.com/PCBZ/job-scan/issues/101) |
+| 6 | **Offline evaluation**: score stored runs, per item and in aggregate | Foundry code-based evaluators (`grade()` → 0–1), registered and run by a script | Python (`grade()` only), TypeScript (`@azure/ai-projects` script), Terraform (Foundry resource, project) | 3 | [#102](https://github.com/PCBZ/job-scan/issues/102) |
+| 7 | **Version comparison** before and after a prompt, model or scoring change | Replay stored inputs through both versions, then evaluate both in Foundry | TypeScript (replay + script), Foundry | 3 | [#103](https://github.com/PCBZ/job-scan/issues/103) |
+| 8 | **Stability**: the same input gives the same picks | Replay an input twice; an evaluator scores top-pick overlap | Python (`grade()`), TypeScript (replay) | 3 | [#104](https://github.com/PCBZ/job-scan/issues/104) |
+| 9 | **Weekly drift check** on the past week's runs | Scheduled run of `eval:foundry` | GitHub Actions (or a Foundry schedule, per the spike) | 4 | [#105](https://github.com/PCBZ/job-scan/issues/105) |
 
 Out of scope: correctness of recommendations (needs labels), and subjective quality (LLM-as-judge).
 
@@ -185,7 +186,7 @@ Verify, without committing code, and write the results back here:
 
 | Phase | Delivers | Depends on |
 |---|---|---|
-| 0. Spike | Section 10's answers | — |
+| 0. Spike ([#96](https://github.com/PCBZ/job-scan/issues/96)) | Section 10's answers | — |
 | 1. Run records + online metrics + alerts | Daily quality signal and alerts, with no Foundry needed | — |
 | 2. Tracing | Per-call prompts and answers in the portal | Spike 4 |
 | 3. Foundry evaluators + `eval:foundry` | Offline scoring and version comparison in the portal | Spikes 1–3, phase 1 |
