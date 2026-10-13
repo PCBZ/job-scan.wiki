@@ -30,45 +30,40 @@ The runtime checks are gates, so re-running them on the final output always pass
 
 ---
 
-## 2. Architecture
+## 2. Features in this milestone
+
+| # | Feature | Approach | Built with | Phase |
+|---|---|---|---|---|
+| 1 | **Run records**: each run's postings, filtered postings, picks and run metrics, kept for evaluation | The app writes one JSONL file per run to a private container, deleted after 90 days | TypeScript (app), Terraform (container, lifecycle rule) | 1 |
+| 2 | **Quality checks the runtime doesn't make**: fields copied verbatim, link matches title, no duplicates, every filter has a reason | Computed at the end of each run and stored in the run record | TypeScript (app) | 1 |
+| 3 | **Online quality metrics**: first-pass problems per check and vendor, repair rounds, dropped and unresolved rows, 429s | Logged in the `daily: done` line from the runtime checks' existing results | TypeScript (app) | 1 |
+| 4 | **Alerts** on a quality drop, e.g. a job board's layout change | Azure Monitor log alert rules on those metrics | Terraform | 1 |
+| 5 | **Tracing**: every node and model call, with prompts and answers | OpenTelemetry to the existing Application Insights, viewed there or in Foundry | TypeScript (app), OTel packages | 2 |
+| 6 | **Offline evaluation**: score stored runs, per item and in aggregate | Foundry code-based evaluators (`grade()` → 0–1), registered and run by a script | Python (`grade()` only), TypeScript (`@azure/ai-projects` script), Terraform (Foundry resource, project) | 3 |
+| 7 | **Version comparison** before and after a prompt, model or scoring change | Replay stored inputs through both versions, then evaluate both in Foundry | TypeScript (replay + script), Foundry | 3 |
+| 8 | **Stability**: the same input gives the same picks | Replay an input twice; an evaluator scores top-pick overlap | Python (`grade()`), TypeScript (replay) | 3 |
+| 9 | **Weekly drift check** on the past week's runs | Scheduled run of `eval:foundry` | GitHub Actions (or a Foundry schedule, per the spike) | 4 |
+
+Out of scope: correctness of recommendations (needs labels), and subjective quality (LLM-as-judge).
+
+---
+
+## 3. Architecture
 
 ```mermaid
 flowchart LR
-  subgraph App["Function App: daily (TypeScript)"]
-    WF["LangGraph workflow<br/>extract ⇄ validate · judge ⇄ verify · explain ⇄ verify"]
-    QM["Run record + quality metrics<br/>first-pass problems · repair rounds · dropped · unresolved<br/>+ new checks: verbatim fields · link/title · duplicates · filter reasons"]
-    WF --> QM
-  end
+  APP["Daily run<br/>(Function App, TypeScript)"]
+  RR[("Run records<br/>(Blob)")]
+  AI["Application Insights<br/>traces · metrics"]
+  AL["Alerts"]
+  SC["eval:foundry<br/>(TypeScript script)"]
+  FD["Microsoft Foundry<br/>Python evaluators · runs · compare"]
+  TRG["GitHub Actions / operator"]
 
-  subgraph Storage["Storage account"]
-    RR[("run-records<br/>(private container, JSONL per run)")]
-  end
-
-  subgraph Monitor["Azure Monitor"]
-    AI["Application Insights<br/>traces (OpenTelemetry) · daily: done metrics"]
-    AL["Alert rules<br/>e.g. misaligned rows > 20%"]
-    AI --> AL
-  end
-
-  subgraph Foundry["Microsoft Foundry project"]
-    EV["Code-based evaluators<br/>Python grade() → 0.0–1.0"]
-    RUN["Evaluation runs<br/>per-item scores · compare runs"]
-    TR["Tracing view"]
-    EV --> RUN
-  end
-
-  subgraph Eval["eval:foundry (TypeScript, @azure/ai-projects)"]
-    SC["Register evaluators from functions/evaluators/*.py<br/>Upload run records as a dataset<br/>Start a run · print the report link"]
-  end
-
-  QM -->|write| RR
-  WF -->|spans| AI
-  QM -->|summary| AI
-  AI -.->|read| TR
-  RR -->|read| SC
-  SC -->|create / run| EV
-  GH["GitHub Actions<br/>weekly, or before a release"] -->|run| SC
-  OP["Operator<br/>after a prompt or model change"] -->|run| SC
+  APP --> RR
+  APP --> AI --> AL
+  TRG --> SC
+  RR --> SC --> FD
 ```
 
 **Two loops:**
@@ -81,7 +76,7 @@ flowchart LR
 
 ---
 
-## 3. Run records (app, TypeScript)
+## 4. Run records (app, TypeScript)
 
 At the end of each run, the app writes one JSONL file to a new **private** container, `run-records/<day>.jsonl`. Each line is a record of one kind:
 
@@ -104,7 +99,7 @@ New checks that the runtime doesn't make, computed in TypeScript and also stored
 
 ---
 
-## 4. Foundry evaluation (offline)
+## 5. Foundry evaluation (offline)
 
 ### Evaluators (`functions/evaluators/*.py`)
 One `grade(sample, item) -> float` per file, rules only:
@@ -129,7 +124,7 @@ One `grade(sample, item) -> float` per file, rules only:
 
 ---
 
-## 5. Tracing
+## 6. Tracing
 
 - **What**: OpenTelemetry spans for the run, each LangGraph node (with its repair turn) and each model call. A model call's span carries the deployment, tokens, latency, status and the prompt and answer.
 - **Where**: exported to the existing Application Insights and viewed there or in Foundry's tracing view. Prompts stay in our workspace (30-day default retention).
@@ -137,7 +132,7 @@ One `grade(sample, item) -> float` per file, rules only:
 
 ---
 
-## 6. Online quality metrics and alerts
+## 7. Online quality metrics and alerts
 
 From the `run` record, each run logs metrics such as:
 - the misaligned-row rate per vendor;
@@ -150,7 +145,7 @@ Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoo
 
 ---
 
-## 7. Infrastructure
+## 8. Infrastructure
 
 | Piece | Where | Notes |
 |---|---|---|
@@ -162,7 +157,7 @@ Azure Monitor alert rules in Terraform fire on thresholds. For example, Glassdoo
 
 ---
 
-## 8. Costs
+## 9. Costs
 
 | Item | Cost |
 |---|---|
@@ -176,7 +171,7 @@ Prices are list prices from the Azure Retail Prices API (USD, 2026-10).
 
 ---
 
-## 9. Spike before building
+## 10. Spike before building
 
 Verify, without committing code, and write the results back here:
 1. **Terraform**: azurerm's support for a Foundry resource and project, and whether the existing gpt-5.4-mini deployment can serve as `deployment_name`.
@@ -186,11 +181,11 @@ Verify, without committing code, and write the results back here:
 
 ---
 
-## 10. Phases
+## 11. Phases
 
 | Phase | Delivers | Depends on |
 |---|---|---|
-| 0. Spike | Section 9's answers | — |
+| 0. Spike | Section 10's answers | — |
 | 1. Run records + online metrics + alerts | Daily quality signal and alerts, with no Foundry needed | — |
 | 2. Tracing | Per-call prompts and answers in the portal | Spike 4 |
 | 3. Foundry evaluators + `eval:foundry` | Offline scoring and version comparison in the portal | Spikes 1–3, phase 1 |
@@ -198,7 +193,7 @@ Verify, without committing code, and write the results back here:
 
 ---
 
-## 11. Risks
+## 12. Risks
 
 | Risk | Mitigation |
 |---|---|
@@ -210,7 +205,7 @@ Verify, without committing code, and write the results back here:
 
 ---
 
-## 12. Open questions
+## 13. Open questions
 
 - **Labels later?** Mark each report's picks useful or not, to measure correctness eventually.
 - **Alert thresholds**: which metrics, and what values?
