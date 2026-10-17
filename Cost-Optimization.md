@@ -2,7 +2,7 @@
 
 > What the daily run spends on Azure OpenAI (gpt-5.4-mini) and Jev, what changed it, and what's next. Figures are estimates at list prices from each run's record; the evaluation email after each run ([#127](https://github.com/PCBZ/job-scan/issues/127)) shows the same numbers daily.
 
-## Result: $1.69 → $0.28 a day (−83%)
+## Result: $1.69 → $0.28 a day (−84%)
 
 ![Daily run cost by part, by run](images/cost-by-part.svg)
 
