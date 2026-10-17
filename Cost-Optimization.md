@@ -6,9 +6,19 @@
 
 ![Daily run cost by part, by run](images/cost-by-part.svg)
 
+| | 10-13 · v0.1.6 | 10-15 · v0.1.9 | 10-16 · v0.1.10 | 10-17 · v0.1.11 |
+|---|---|---|---|---|
+| Cost a day | $1.69 | $0.78 | $0.55 | $0.28 |
+| Against 10-13 | — | −54% | −68% | −84% |
+
 Three rounds, each read off the evaluation email after its release. Judge input and output, almost all of the first run's cost, are now $0.12 together; **extraction ($0.14, half the run)** is the largest part left.
 
 ![Judge cost per judged posting, by run](images/judge-cost-per-posting.svg)
+
+| | 10-13 · v0.1.6 | 10-14 · v0.1.7 | 10-15 · v0.1.9 | 10-16 · v0.1.10 | 10-17 · v0.1.11 |
+|---|---|---|---|---|---|
+| Judge, per judged posting | $0.0138 | $0.0112 | $0.0053 | $0.0069 | $0.0022 |
+| Against 10-13 | — | −19% | −62% | −50% | −84% |
 
 ## Round 1: cache, fewer repairs, Jev's gates
 
@@ -32,6 +42,11 @@ $0.78 → $0.55. The judge's cost per judged posting rose ($0.0053 → $0.0069):
 ## Round 3: why evidence missed, and one resume
 
 ![Judge first-pass evidence misses, by cause](images/evidence-misses.svg)
+
+| | 10-15 · v0.1.9 | 10-16 · v0.1.10 | 10-17 · v0.1.11 |
+|---|---|---|---|
+| Evidence misses | 50 | 68 | 13 |
+| Against the run before | — | +36% | −81% |
 
 Each of 2026-10-16's misses, classified locally against the resume text the run used (counts only): **two thirds quoted another resume variant**. With five variants in one prompt, the judge often quoted variant B's wording under variant A. That was already true with whole lines (45 of 50 on 10-15); B1 added the punctuation and paraphrase misses.
 
