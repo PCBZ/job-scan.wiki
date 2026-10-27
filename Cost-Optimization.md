@@ -13,12 +13,13 @@
 
 Six rounds, each read off the evaluation email after its release. The chart and the first table stop at 10-19, after round 4; rounds 5 and 6 are below, and the day now costs $0.11: judge and explain on gpt-5.6-luna are $0.06–0.07 of it, extraction on nano $0.04–0.05. A day's mail varies (201 to 288 postings), so the per-posting charts are the fairer comparison.
 
-| | 10-19 · v0.1.12 | 10-22 · v0.1.12 | 10-24 · v0.1.13 | 10-25 · v0.1.15 | 10-26 · v0.1.15 |
-|---|---|---|---|---|---|
-| Cost a day | $0.14 | $0.19 | $0.19 | $0.11 | $0.11 |
-| Against 10-13 | −92% | −89% | −89% | −93% | −93% |
+| | 10-19 · v0.1.12 | 10-20 · v0.1.12 | 10-21 · v0.1.12 | 10-22 · v0.1.12 | 10-24 · v0.1.13 | 10-25 · v0.1.15 | 10-26 · v0.1.15 |
+|---|---|---|---|---|---|---|---|
+| Postings in | 201 | n/a | 271 | 273 | 288 | 279 | 249 |
+| Cost a day | $0.14 | $0.16 | $0.18 | $0.19 | $0.19 | $0.11 | $0.11 |
+| Against 10-13 | −92% | −91% | −89% | −89% | −89% | −93% | −93% |
 
-10-22 is back at $0.19: 273 postings came in against 201 on 10-19, extraction on nano was $0.05 and judge plus explain on mini $0.13. Round 6 is what brought the day down.
+After 10-19 the day drifted up to $0.19 as the mail grew (201 postings on 10-19, 271–273 from 10-21): on 10-21, extraction on nano was $0.04 and judge plus explain on mini $0.13. Round 6 is what brought it down.
 
 ![Judge cost per judged posting, by run](images/judge-cost-per-posting.svg)
 
