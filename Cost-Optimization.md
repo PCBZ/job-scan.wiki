@@ -21,6 +21,23 @@ Six rounds, each read off the evaluation email after its release. The chart and 
 
 After 10-19 the day drifted up to $0.19 as the mail grew (201 postings on 10-19, 271–273 from 10-21): on 10-21, extraction on nano was $0.04 and judge plus explain on mini $0.13. Round 6 is what brought it down.
 
+### By release
+
+A release is the unit that changed something, so this reads each one's days together (a day's mail varies, a release's average evens it out).
+
+| Release | Days | Cost a day | Against the release before | Judged | Judge first-pass problems | Judge cached share | What it changed |
+|---|---|---|---|---|---|---|---|
+| v0.1.6 | 10-13 | $1.69 | — | n/a | 289 | n/a | The first run |
+| v0.1.9 | 10-15 | $0.78 | −54% | 118 | 57 | 83% | Round 1 |
+| v0.1.10 | 10-16 | $0.55 | −29% | 58 | 83 | 79% | Round 2 |
+| v0.1.11 | 10-17 | $0.28 | −49% | 53 | 21 | 65% | Round 3 |
+| v0.1.12 | 10-18 to 10-22 (5) | $0.17 | −39% | 49–69 | 8–17 (average 13) | 56–65% | Round 4: extraction on nano |
+| v0.1.13 | 10-23, 10-24 | $0.19–0.20 | +12% | 61 | 33, 40 | 56–57% | Round 5: judge answers kept in Cosmos DB; the mail grew and its first day only filled the cache |
+| v0.1.15 | 10-25, 10-26 | $0.11 | −44% | 51, 55 | 3, 2 | 7%, 4% | Round 6: judge and explain on gpt-5.6-luna |
+| v0.1.16 | pending | | | | | | #160: explicit prompt-cache breakpoint; cache writes and reasoning tokens in the email |
+
+v0.1.6's 289 is the figure Round 1 starts from; v0.1.7 and v0.1.8 have no row of their own, as 10-15 was the first full day after both.
+
 ![Judge cost per judged posting, by run](images/judge-cost-per-posting.svg)
 
 | | 10-13 · v0.1.6 | 10-14 · v0.1.7 | 10-15 · v0.1.9 | 10-16 · v0.1.10 | 10-17 · v0.1.11 | 10-18 · v0.1.12 | 10-19 · v0.1.12 |
