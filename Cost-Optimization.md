@@ -1,8 +1,8 @@
 # job-scan: Cost Optimization
 
-> What the daily run spends on Azure OpenAI (gpt-5.4-mini and gpt-5.4-nano) and Jev, what changed it, and what's next. Figures are estimates at list prices from each run's record; the evaluation email after each run ([#127](https://github.com/PCBZ/job-scan/issues/127)) shows the same numbers daily.
+> What the daily run spends on Azure OpenAI (gpt-5.6-luna and gpt-5.4-nano) and Jev, what changed it, and what's next. Figures are estimates at list prices from each run's record; the evaluation email after each run ([#127](https://github.com/PCBZ/job-scan/issues/127)) shows the same numbers daily.
 
-## Result: $1.69 → $0.14 a day (−92%)
+## Result: $1.69 → $0.11 a day (−93%)
 
 ![Daily run cost by part, by run](images/cost-by-part.svg)
 
@@ -11,7 +11,14 @@
 | Cost a day | $1.69 | $0.78 | $0.55 | $0.28 | $0.20 | $0.14 |
 | Against 10-13 | — | −54% | −68% | −84% | −88% | −92% |
 
-Four rounds, each read off the evaluation email after its release. The judge, on gpt-5.4-mini, is now $0.09 of the $0.14; extraction, once half the run, is $0.03. A day's mail varies (201 to 272 postings), so the per-posting charts below are the fairer comparison.
+Six rounds, each read off the evaluation email after its release. The chart and the first table stop at 10-19, after round 4; rounds 5 and 6 are below, and the day now costs $0.11: judge and explain on gpt-5.6-luna are $0.06–0.07 of it, extraction on nano $0.04–0.05. A day's mail varies (201 to 288 postings), so the per-posting charts are the fairer comparison.
+
+| | 10-19 · v0.1.12 | 10-22 · v0.1.12 | 10-24 · v0.1.13 | 10-25 · v0.1.15 | 10-26 · v0.1.15 |
+|---|---|---|---|---|---|
+| Cost a day | $0.14 | $0.19 | $0.19 | $0.11 | $0.11 |
+| Against 10-13 | −92% | −89% | −89% | −93% | −93% |
+
+10-22 is back at $0.19: 273 postings came in against 201 on 10-19, extraction on nano was $0.05 and judge plus explain on mini $0.13. Round 6 is what brought the day down.
 
 ![Judge cost per judged posting, by run](images/judge-cost-per-posting.svg)
 
@@ -84,18 +91,51 @@ $0.28 → $0.14. What it cost in quality:
 
 Nine of the 12 extract problems are Glassdoor rows where the company still carries its rating ("3.7 ★"), which the prompt says to drop; nano sometimes keeps it. Code catches it, and one repair round fixes every row, on 10-19 four extra calls (under half a cent). The three picks on 10-19 are one day on a thinner mailbox (201 postings against 272), to watch rather than a finding.
 
+## Round 5: the judge's answers kept in Cosmos DB ([#150](https://github.com/PCBZ/job-scan/issues/150), [#151](https://github.com/PCBZ/job-scan/pull/151))
+
+A posting that comes back in a later run (a repeat, or one the judge has already seen with the same resumes and profile) reuses its earlier judgement instead of paying for another call. The key is a hash of the exact request, minus the posting's age, so a changed resume or profile asks again.
+
+| | 10-23 · v0.1.13 | 10-24 · v0.1.13 | 10-25 · v0.1.15 | 10-26 · v0.1.15 |
+|---|---|---|---|---|
+| Judged | 61 | 61 | 51 | 55 |
+| Reused from the cache | 0 | 9 | 15 | 13 |
+| Sent to the model | 61 | 52 | 36 | 42 |
+
+The first day (10-23) filled it. After that 15–30% of the judged postings are reused, worth about $0.02–0.04 a day at mini's price per posting; it is a smaller saving than the model change, and it holds whichever model judges.
+
+## Round 6: judge and explain on gpt-5.6-luna ([#156](https://github.com/PCBZ/job-scan/issues/156), [#158](https://github.com/PCBZ/job-scan/issues/158))
+
+The cache and the gap clearing left about $0.03 a day on the table, so the next saving was the price itself. gpt-5-mini was the first choice and failed on deploy: Canada Central's Global Standard has only gpt-5.1 and later models, so v0.1.14's apply was refused. gpt-5.6-luna is there, at $0.20 / $1.20 per 1M input / output against mini's $0.75 / $4.50, and v0.1.15 runs judge and explain on it at Azure's own defaults (no pinned version, no reasoning setting). Extraction stays on nano.
+
+| | 10-22 · mini | 10-23 · mini | 10-24 · mini | 10-25 · luna | 10-26 · luna |
+|---|---|---|---|---|---|
+| Judge + explain, a day | $0.13 | $0.15 | $0.14 | $0.06 | $0.07 |
+| Per posting sent to the model (est.) | about $0.0027 | about $0.0025 | about $0.0027 | about $0.0017 | about $0.0017 |
+| Judge first-pass problems | 11 | 33 | 40 | 3 | 2 |
+| Unresolved | 0 | 0 | 1 | 0 | 0 |
+| Judge call p50 | 1.5 s | 1.5 s | 1.5 s | 5.2 s | 6.0 s |
+| Run time | 2m 44s | 2m 3s | 1m 50s | 3m 19s | 3m 6s |
+
+$0.19 → $0.11 a day. Luna answers more of the judge's checks on the first try (problems fell from 11–40 to 2–3, none unresolved), at about four times the latency, which a daily run can afford.
+
+What it did not do is cache. Mini's prompt cache hit 56–65% of the judge's input; luna's is 4–8%. gpt-5.6 changed the caching rules: by default a breakpoint sits at the end of the latest message, which no later call repeats, and every write is billed ($0.25 per 1M against $0.20 for plain input) and never read. [#160](https://github.com/PCBZ/job-scan/issues/160) marks the shared prefix (profile and resumes) as the breakpoint instead, in v0.1.16, and adds cache writes and reasoning tokens to the evaluation email. Expected saving about $0.02 a day; its result is not in yet.
+
 ## Next
 
-- **The day now costs $0.14, about $4 a month.** The judge is two thirds of it. Its prompt cache hits 65%; warming the cache before the parallel calls could save a cent or two a day, so further cost work returns little.
-- **Strip a company's rating in code**, which a rule can do exactly, instead of repairing it with the model: it would remove most of nano's extra extract problems.
+- **The day now costs $0.11, about $3 a month.** Extraction on nano is the largest single part ($0.04–0.05).
+- **Read round 6's cache fix (v0.1.16)**: judge cached share should return to 60% or more with about one cache write a run. Azure documents about 15 requests a minute for one prefix and key, and the judge runs four calls at once, so some may still miss; a `prompt_cache_key` split would follow.
+- **Reasoning tokens on luna**: the default effort is medium, and the evaluation email shows reasoning tokens from v0.1.16. If they are a large part of its output, `reasoning_effort: none` is the next knob.
+- **Strip a company's rating in code**, which a rule can do exactly, instead of repairing it with the model: it would remove most of nano's extra extract problems (19 on 10-26).
+- **Extraction on gpt-5-nano** ($0.05 / $0.40) is about $0.035 a day cheaper but is not in Canada Central, so it needs a second account in another region, and its quality is unchecked.
 
 Not taken, and why:
 - **A pre-rank that judges only the top K**: it never shows what it drops.
-- **A smaller model for judge**: its levels move the ranking and code can't check them.
-- **Lower reasoning effort**: measured, the default already spends 0 reasoning tokens.
+- **A smaller model than luna for judge**: its levels move the ranking and code can't check them.
+- **Lower reasoning effort on mini**: measured, its default already spent 0 reasoning tokens. Luna is different (see Next).
+- **Warming the cache before the parallel judge calls, or clearing the gaps**: each is worth about $0.003–0.007 a day.
 - **An extraction cache**: its shared prefix is about 925 tokens, under Azure's 1,024.
 - **Parsing the alerts in code instead of extracting with a model**: Glassdoor, Indeed and LinkedIn use fixed templates, but the cleaned text has lost their structure, so it would mean keeping the HTML and writing a parser per vendor, with the model as fallback. It would save about $0.03 more a day.
 
 A change should cut cost without raising first-pass problems, emptying the top picks, or filtering postings that should reach judge.
 
-<sub>Prices per 1M tokens: gpt-5.4-mini $0.75 input, $0.075 cached, $4.50 output; gpt-5.4-nano $0.20, $0.02, $1.25 (Azure Retail Prices API, 2026-10; the evaluation email reads them from it on each report); Jev $0.042 input, output free (secondary sources, set in config). The figures above price each run's tokens at these. The TPM wait (757 s on 10-15) is summed over four concurrent calls, so it exceeds the 6 m 39 s run; cached tokens still count towards TPM.</sub>
+<sub>Prices per 1M tokens: gpt-5.4-mini $0.75 input, $0.075 cached, $4.50 output; gpt-5.4-nano $0.20, $0.02, $1.25; gpt-5.6-luna $0.20, $0.02, $1.20, and $0.25 for a cache write (Azure Retail Prices API, 2026-10; the evaluation email reads them from it on each report); Jev $0.042 input, output free (secondary sources, set in config). The figures above price each run's tokens at these. The TPM wait (757 s on 10-15) is summed over four concurrent calls, so it exceeds the 6 m 39 s run; cached tokens still count towards TPM.</sub>
