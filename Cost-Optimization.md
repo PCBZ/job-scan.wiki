@@ -33,8 +33,8 @@ A release is the unit that changed something, so this reads each one's days toge
 | v0.1.11 | 10-17 | $0.28 | −49% | 53 | 21 | 65% | Round 3 |
 | v0.1.12 | 10-18 to 10-22 (5) | $0.17 | −39% | 49–69 | 8–17 (average 13) | 56–65% | Round 4: extraction on nano |
 | v0.1.13 | 10-23, 10-24 | $0.19–0.20 | +12% | 61 | 33, 40 | 56–57% | Round 5: judge answers kept in Cosmos DB; the mail grew and its first day only filled the cache |
-| v0.1.15 | 10-25, 10-26 | $0.11 | −44% | 51, 55 | 3, 2 | 7%, 4% | Round 6: judge and explain on gpt-5.6-luna |
-| v0.1.16 | pending | | | | | | #160: explicit prompt-cache breakpoint; cache writes and reasoning tokens in the email |
+| v0.1.15 | 10-25 to 10-27 (3) | $0.12 | −40% | 51–60 | 2–5 | 5–10% | Round 6: judge and explain on gpt-5.6-luna |
+| v0.1.16 | 10-28 | $0.11 | −8% | 60 | 5 | 94% | Round 7: explicit prompt-cache breakpoint; cache writes and reasoning tokens in the email |
 
 v0.1.6's 289 is the figure Round 1 starts from; v0.1.7 and v0.1.8 have no row of their own, as 10-15 was the first full day after both.
 
@@ -136,13 +136,30 @@ The cache and the gap clearing left about $0.03 a day on the table, so the next 
 
 $0.19 → $0.11 a day. Luna answers more of the judge's checks on the first try (problems fell from 11–40 to 2–3, none unresolved), at about four times the latency, which a daily run can afford.
 
-What it did not do is cache. Mini's prompt cache hit 56–65% of the judge's input; luna's is 4–8%. gpt-5.6 changed the caching rules: by default a breakpoint sits at the end of the latest message, which no later call repeats, and every write is billed ($0.25 per 1M against $0.20 for plain input) and never read. [#160](https://github.com/PCBZ/job-scan/issues/160) marks the shared prefix (profile and resumes) as the breakpoint instead, in v0.1.16, and adds cache writes and reasoning tokens to the evaluation email. Expected saving about $0.02 a day; its result is not in yet.
+What it did not do is cache. Mini's prompt cache hit 56–65% of the judge's input; luna's is 5–10%. gpt-5.6 changed the caching rules: by default a breakpoint sits at the end of the latest message, which no later call repeats, and every write is billed ($0.25 per 1M against $0.20 for plain input) and never read. [#160](https://github.com/PCBZ/job-scan/issues/160) marks the shared prefix (profile and resumes) as the breakpoint instead, in v0.1.16, and adds cache writes and reasoning tokens to the evaluation email. Expected saving about $0.02 a day; its result is not in yet.
+
+## Round 7: an explicit cache breakpoint ([#160](https://github.com/PCBZ/job-scan/issues/160), v0.1.16)
+
+The judge prompt's profile and resumes are marked as the reusable prefix (`MODEL_PROMPT_CACHE=explicit`, main deployment only), and the evaluation email now shows cache writes and reasoning tokens. First run, 2026-10-28:
+
+| | 10-26 · v0.1.15 | 10-27 · v0.1.15 | 10-28 · v0.1.16 |
+|---|---|---|---|
+| Judge cached share | 5% | 10% | 94% |
+| Luna cache writes | not shown | not shown | 6.7K tokens (about one write) |
+| Postings sent to the model | 42 | n/a | 60, none reused |
+| Luna, a day | $0.07 | n/a | $0.07 |
+| Luna, per posting sent (est.) | about $0.0017 | n/a | about $0.0012 |
+| Total, a day | $0.11 | $0.13 | $0.11 |
+
+The cache works: 211K of luna's 237K input tokens were cached, and Azure accepted the new fields on the existing API version. Per posting the judge is about 30% cheaper, but the day's total did not move: 60 postings went to the model that day against 36–42 on 10-25 and 10-26, with no reuse from the Cosmos DB cache.
+
+The new column showed what the cost is made of. Luna's output was 50.4K tokens and **41.1K of them (82%) were reasoning**, which Azure bills as output at $1.20 per 1M: about $0.05 of luna's $0.07 and almost half of the $0.11 day. The input side, now cached, is $0.01.
 
 ## Next
 
-- **The day now costs $0.11, about $3 a month.** Extraction on nano is the largest single part ($0.04–0.05).
-- **Read round 6's cache fix (v0.1.16)**: judge cached share should return to 60% or more with about one cache write a run. Azure documents about 15 requests a minute for one prefix and key, and the judge runs four calls at once, so some may still miss; a `prompt_cache_key` split would follow.
-- **Reasoning tokens on luna**: the default effort is medium, and the evaluation email shows reasoning tokens from v0.1.16. If they are a large part of its output, `reasoning_effort: none` is the next knob.
+- **The day now costs $0.11, about $3 a month.** Luna's reasoning is $0.05 of it, extraction on nano $0.04.
+- **Reasoning tokens on luna are now the largest cost**: 82% of its output, about $0.05 a day, at the default effort. A lower `reasoning_effort` is the next knob; it moves the judge's levels, so it is judged on first-pass problems and the picks, as every round was.
+- **The cache is fine**: one write a run and 94% read, so a `prompt_cache_key` split (Azure's roughly 15 requests a minute per prefix and key) is not needed yet.
 - **Strip a company's rating in code**, which a rule can do exactly, instead of repairing it with the model: it would remove most of nano's extra extract problems (19 on 10-26).
 - **Extraction on gpt-5-nano** ($0.05 / $0.40) is about $0.035 a day cheaper but is not in Canada Central, so it needs a second account in another region, and its quality is unchecked.
 
