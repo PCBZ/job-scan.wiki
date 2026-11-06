@@ -11,13 +11,15 @@
 | Cost a day | $1.69 | $0.78 | $0.55 | $0.28 | $0.20 | $0.14 |
 | Against 10-13 | — | −54% | −68% | −84% | −88% | −92% |
 
-Nine rounds, each read off the evaluation email after its release. The chart and the first table stop at 10-19, after round 4; rounds 5 to 9 are below, and the day now costs $0.03: everything runs on one gpt-6-luna deployment ($0.02) plus Jev ($0.003). A day's mail varies (201 to 288 postings), so the per-posting charts are the fairer comparison.
+Nine rounds, each read off the evaluation email after its release. The first chart and table stop at 10-19, after round 4; the chart after the second table carries on to 11-06 (rounds 5 to 9, which are below), and the day now costs $0.03: everything runs on one gpt-6-luna deployment ($0.02) plus Jev ($0.003). A day's mail varies (201 to 288 postings), so the per-posting charts are the fairer comparison.
 
 | | 10-19 · v0.1.12 | 10-20 · v0.1.12 | 10-21 · v0.1.12 | 10-22 · v0.1.12 | 10-24 · v0.1.13 | 10-25 · v0.1.15 | 10-26 · v0.1.15 |
 |---|---|---|---|---|---|---|---|
 | Postings in | 201 | n/a | 271 | 273 | 288 | 279 | 249 |
 | Cost a day | $0.14 | $0.16 | $0.18 | $0.19 | $0.19 | $0.11 | $0.11 |
 | Against 10-13 | −92% | −91% | −89% | −89% | −89% | −93% | −93% |
+
+![Daily run cost since 10-19, by setup](images/cost-since-10-19.svg)
 
 After 10-19 the day drifted up to $0.19 as the mail grew (201 postings on 10-19, 271–273 from 10-21): on 10-21, extraction on nano was $0.04 and judge plus explain on mini $0.13. Round 6 is what brought it down.
 
