@@ -4,4 +4,4 @@ Welcome to the job-scan wiki!
 - [[Azure Functions Plan|Azure-Functions-Plan]] — plan for extending job-scan to Azure Functions (draft, pending review)
 - [[Evaluation Plan|Evaluation-Plan]] — scoring the daily workflow without labels or an LLM judge: run records, online metrics and alerts, code-based evaluators in Microsoft Foundry (draft, pending review)
 - [[Cost Optimization|Cost-Optimization]] — what the daily run spends on Azure OpenAI and Jev: $1.69 → $0.14 a day over four rounds (#112, #115, #118; #136; #146 and one resume; extraction on gpt-5.4-nano, #148), why judge evidence missed, and what's next
-- [[Jobspy Plan|Jobspy-Plan]] — adding python-jobspy as a second posting source, in parallel with the mail branch: where the new Python Function App and the new graph nodes sit (draft, pending review)
+- [[Jobspy Plan|Jobspy-Plan]] — adding python-jobspy as a second posting source, with its own Python Function App and a new collect function that merges mail and jobspy postings (draft, pending review)
