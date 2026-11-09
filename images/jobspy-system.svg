@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1010 560" width="1010" height="560" role="img" aria-labelledby="t d"><style>
+  svg { --surface:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --muted:#8a8984; --line:#8a8984;
+        --box:#f1f0ec; --boxs:#b9b8b2; --cont:#f7f6f3; --conts:#cfcec8;
+        --new:#fde68a; --news:#d97706; --newc:#fffbeb;
+        --py:#2a78d6; --nd:#1baf7a; --pill:#ffffff; }
+  @media (prefers-color-scheme: dark) {
+    svg { --surface:#1a1a19; --ink:#ffffff; --ink2:#c3c2b7; --muted:#8f8e86; --line:#a3a29a;
+          --box:#2b2a28; --boxs:#55544f; --cont:#222120; --conts:#3d3c39;
+          --new:#6b4a0a; --news:#f0a326; --newc:#2a2110;
+          --py:#3987e5; --nd:#199e70; --pill:#ffffff; }
+  }
+  .bg{fill:var(--surface)} .t{fill:var(--ink)} .t2{fill:var(--ink2)} .m{fill:var(--muted)}
+  .ln{stroke:var(--line);stroke-width:1.5;fill:none}
+  .box{fill:var(--box);stroke:var(--boxs);stroke-width:1.2}
+  .cont{fill:var(--cont);stroke:var(--conts);stroke-width:1.2}
+  .new{fill:var(--new);stroke:var(--news);stroke-width:3}
+  .newc{fill:var(--newc);stroke:var(--news);stroke-width:2;stroke-dasharray:6 4}
+  .pyp{fill:var(--py)} .ndp{fill:var(--nd)} .pt{fill:#fff;font-weight:700}
+  text{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--line)"/></marker></defs><title id="t">python-jobspy as a parallel source: the apps and what they share</title><desc id="d">A Python Function App scrapes job boards and a Node Function App reads mail. Both write postings to Blob and a message to a queue; a new collect function in the Node app merges them and runs the rest of the pipeline.</desc><rect class="bg" width="1010" height="560" rx="8"/>
+<text class="t" x="20" y="32" font-size="18" text-anchor="start" font-weight="600">Two apps, one shared store, one new collect function</text>
+<text class="t2" x="20" y="54" font-size="13" text-anchor="start">Each source writes its postings and a &quot;done&quot; message; collect merges them. Neither app calls the other.</text>
+<rect class="new" x="780" y="70" width="26" height="16" rx="4"/>
+<text class="t2" x="814" y="83" font-size="12" text-anchor="start">new</text>
+<rect class="box" x="860" y="70" width="26" height="16" rx="4"/>
+<text class="t2" x="894" y="83" font-size="12" text-anchor="start">exists today</text>
+<rect class="new" x="40" y="100" width="200" height="52" rx="8"/>
+<text class="t" x="140.0" y="113.0" font-size="13" text-anchor="middle" font-weight="600">Job boards</text>
+<text class="t2" x="140.0" y="130.0" font-size="12" text-anchor="middle">Indeed, LinkedIn, Glassdoor,</text>
+<text class="t2" x="140.0" y="147.0" font-size="12" text-anchor="middle">ZipRecruiter, Google</text>
+<rect class="box" x="810" y="100" width="190" height="52" rx="8"/>
+<text class="t" x="905.0" y="121.5" font-size="13" text-anchor="middle" font-weight="600">Gmail · IMAP</text>
+<text class="t2" x="905.0" y="138.5" font-size="12" text-anchor="middle">job alerts</text>
+<rect class="newc" x="20" y="180" width="250" height="230" rx="10"/>
+<text class="t2" x="34" y="205" font-size="13" text-anchor="start" font-weight="600">Python Function App</text>
+<rect class="pyp" x="192" y="189" width="66" height="22" rx="11"/>
+<text class="pt" x="225.0" y="204" font-size="11" text-anchor="middle">PYTHON</text>
+<rect class="new" x="40" y="225" width="210" height="160" rx="8"/>
+<text class="t" x="145.0" y="266.5" font-size="13" text-anchor="middle" font-weight="600">jobspy-scanner</text>
+<text class="t2" x="145.0" y="283.5" font-size="12" text-anchor="middle">timer, a few hours before</text>
+<text class="t2" x="145.0" y="300.5" font-size="12" text-anchor="middle">15:00 UTC</text>
+<text class="t2" x="145.0" y="317.5" font-size="12" text-anchor="middle">scrape with python-jobspy</text>
+<text class="t2" x="145.0" y="334.5" font-size="12" text-anchor="middle">map rows to postings</text>
+<text class="t2" x="145.0" y="351.5" font-size="12" text-anchor="middle">(code, no model)</text>
+<rect class="cont" x="390" y="180" width="250" height="230" rx="10"/>
+<text class="t2" x="404" y="205" font-size="13" text-anchor="start" font-weight="600">Storage</text>
+<rect class="pyp" x="562" y="189" width="66" height="22" rx="11"/>
+<text class="pt" x="595.0" y="204" font-size="11" text-anchor="middle">SHARED</text>
+<rect class="new" x="410" y="225" width="210" height="70" rx="8"/>
+<text class="t" x="515.0" y="255.5" font-size="13" text-anchor="middle" font-weight="600">Blob · postings</text>
+<text class="t2" x="515.0" y="272.5" font-size="12" text-anchor="middle">one file per source per day</text>
+<rect class="new" x="410" y="315" width="210" height="70" rx="8"/>
+<text class="t" x="515.0" y="345.5" font-size="13" text-anchor="middle" font-weight="600">Queue · postings-ready</text>
+<text class="t2" x="515.0" y="362.5" font-size="12" text-anchor="middle">one message per finished source</text>
+<rect class="cont" x="750" y="180" width="250" height="360" rx="10"/>
+<text class="t2" x="764" y="205" font-size="13" text-anchor="start" font-weight="600">Node Function App</text>
+<rect class="ndp" x="938" y="189" width="50" height="22" rx="11"/>
+<text class="pt" x="963.0" y="204" font-size="11" text-anchor="middle">NODE</text>
+<rect class="box" x="770" y="225" width="210" height="90" rx="8"/>
+<text class="t" x="875.0" y="257.0" font-size="13" text-anchor="middle" font-weight="600">daily · timer, 15:00 UTC</text>
+<text class="t2" x="875.0" y="274.0" font-size="12" text-anchor="middle">mail source:</text>
+<text class="t2" x="875.0" y="291.0" font-size="12" text-anchor="middle">fetch, extract, validate</text>
+<rect class="new" x="770" y="355" width="210" height="160" rx="8"/>
+<text class="t" x="875.0" y="405.0" font-size="13" text-anchor="middle" font-weight="600">collect · queue trigger</text>
+<text class="t2" x="875.0" y="422.0" font-size="12" text-anchor="middle">merge the sources, then</text>
+<text class="t2" x="875.0" y="439.0" font-size="12" text-anchor="middle">dedupe, hard gates, screen,</text>
+<text class="t2" x="875.0" y="456.0" font-size="12" text-anchor="middle">judge, rank, explain,</text>
+<text class="t2" x="875.0" y="473.0" font-size="12" text-anchor="middle">report, deliver, mark seen</text>
+<rect class="box" x="390" y="470" width="250" height="52" rx="8"/>
+<text class="t" x="515.0" y="491.5" font-size="13" text-anchor="middle" font-weight="600">GitHub · resume repo</text>
+<text class="t2" x="515.0" y="508.5" font-size="12" text-anchor="middle">read by collect</text>
+<path class="ln" d="M175,152 L175,225" marker-end="url(#a)"/>
+<path class="ln" d="M905,152 L905,225" marker-end="url(#a)"/>
+<path class="ln" d="M270,300 L390,300" marker-end="url(#a)"/>
+<text class="t2" x="330" y="282" font-size="11" text-anchor="middle">postings +</text>
+<text class="t2" x="330" y="294" font-size="11" text-anchor="middle">done message</text>
+<path class="ln" d="M750,270 L640,270" marker-end="url(#a)"/>
+<text class="t2" x="695" y="252" font-size="11" text-anchor="middle">postings +</text>
+<text class="t2" x="695" y="264" font-size="11" text-anchor="middle">done message</text>
+<path class="ln" d="M640,435 L750,435" marker-end="url(#a)"/>
+<text class="t2" x="695" y="399" font-size="11" text-anchor="middle">when all</text>
+<text class="t2" x="695" y="411" font-size="11" text-anchor="middle">sources are in,</text>
+<text class="t2" x="695" y="423" font-size="11" text-anchor="middle">or the deadline</text>
+<path class="ln" d="M640,496 L770,496" marker-end="url(#a)"/>
+</svg>
