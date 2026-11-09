@@ -1,7 +1,9 @@
 # job-scan: python-jobspy as a parallel source
 
 > Status: draft, pending review
+>
 > Scope: add a second posting source next to the job-alert emails. python-jobspy scrapes Indeed, LinkedIn, Glassdoor, ZipRecruiter and Google and returns structured rows. In the same daily run it is its own branch, in parallel with the mail and resume branches.
+>
 > **Orange boxes with a thick border are new.** Everything else exists today.
 
 ## 1. Where it sits in the system
@@ -22,7 +24,7 @@ flowchart TB
     daily --> adapter
   end
 
-  subgraph py [Azure Functions app · Python]:::newbox
+  subgraph py [Azure Functions app · Python]
     scan["jobspy-scanner<br/>HTTP trigger, python-jobspy"]:::new
   end
 
@@ -41,7 +43,7 @@ flowchart TB
   daily --> jev
 
   classDef new fill:#fde68a,stroke:#d97706,stroke-width:3px,color:#111
-  classDef newbox fill:#fffbeb,stroke:#d97706,stroke-width:2px,stroke-dasharray:5 3
+  style py fill:#fffbeb,stroke:#d97706,stroke-width:2px,stroke-dasharray:5 3
 ```
 
 The scanner is a separate Function App because one Flex Consumption app cannot mix the Node and Python runtimes. It holds no model keys and stores nothing: the Node app calls it and gets the rows back in the response.
