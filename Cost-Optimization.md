@@ -200,6 +200,8 @@ $0.08 → $0.03. Extraction improved with the bigger model: first-pass problems 
 
 Until v0.2.3 the jobspy scanner called the model once per scraped row to read its requirements and skills, before any gate had looked at it. v0.2.4 moves that read into `collect`, after the title and location gates ([#205](https://github.com/PCBZ/job-scan/pull/205)), and the scanner hands its rows over unread and calls no model ([#206](https://github.com/PCBZ/job-scan/pull/206)). The location gate runs again once a posting is read. First run, 2026-11-18:
 
+![Scraped rows the model reads, before and after v0.2.4](images/jobspy-rows-read.svg)
+
 | | 11-15 · v0.2.3 | 11-16 · v0.2.3 | 11-17 · v0.2.3 | 11-18 · v0.2.4 |
 |---|---|---|---|---|
 | Total, a day | $0.05 | $0.03 | $0.07 | $0.06 |
@@ -208,9 +210,13 @@ Until v0.2.3 the jobspy scanner called the model once per scraped row to read it
 | Judge first-pass problems | 19 | 8 | 39 | 24 (2 repairs, 0 unresolved) |
 | Judge cached share | 90% | 90% | 88% | 92% |
 
+![Cost per judged posting, v0.2.0 to v0.2.4](images/cost-per-judged-v0.2.svg)
+
 v0.2.3's three days average $0.00060 per judged posting; v0.2.4's first day is $0.00052, −13%. The day's total didn't fall because more postings reached judge (116). The costs are rounded to the cent, so the per-posting figures are approximate.
 
 What 11-18's 215 model calls were:
+
+![Model calls by node, 2026-11-18](images/calls-by-node-11-18.svg)
 
 | Node | Calls | p50 | p95 |
 |---|---|---|---|
