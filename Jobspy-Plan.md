@@ -69,7 +69,15 @@ The plan above is kept as written. It shipped in v0.1.20 to v0.2.4 ([#177](https
 | Per-site scrape failures in the email, as a follow-up | Shipped: a Job boards table with rows scraped, silent searches, read, dropped, screened out and picks per board ([#181](https://github.com/PCBZ/job-scan/issues/181)) |
 | The run spans two functions; the record must cover both | Each source has its own trace; `collect`'s links to them, and the run record lists every trace, so the evaluation email counts the whole run (v0.2.2) |
 
+![collect as shipped in v0.2.4](images/jobspy-collect-shipped.svg)
+
+![How collect waits for the sources](images/jobspy-collect-waiting.svg)
+
 **Results** (first v0.2.4 run, 2026-11-18):
+
+![Scraped rows the model reads, before and after v0.2.4](images/jobspy-rows-read.svg)
+
+![Cost per judged posting, v0.2.0 to v0.2.4](images/cost-per-judged-v0.2.svg)
 - The model read 50 of the 208 scraped rows (LinkedIn 191, Indeed 17); before v0.2.4 it would have read all 208.
 - A day with jobspy costs $0.03–0.09, against $0.03 for a mail-only day (11-06), mostly judge, because about twice as many postings reach it. Per judged posting, v0.2.4 cost $0.00052 against v0.2.3's $0.00060 average. See [Cost Optimization, Round 10](Cost-Optimization).
 - Blocking: one Indeed search came back empty on 11-18. Fixed egress is still the next step if a board stops answering.
