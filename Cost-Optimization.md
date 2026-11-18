@@ -11,7 +11,7 @@
 | Cost a day | $1.69 | $0.78 | $0.55 | $0.28 | $0.20 | $0.14 |
 | Against 10-13 | — | −54% | −68% | −84% | −88% | −92% |
 
-Nine rounds, each read off the evaluation email after its release. The first chart and table stop at 10-19, after round 4; the chart after the second table carries on to 11-06 (rounds 5 to 9, which are below), and the day now costs $0.03: everything runs on one gpt-6-luna deployment ($0.02) plus Jev ($0.003). A day's mail varies (201 to 288 postings), so the per-posting charts are the fairer comparison.
+Ten rounds, each read off the evaluation email after its release. The first chart and table stop at 10-19, after round 4; the chart after the second table carries on to 11-06 (rounds 5 to 9, which are below), and the mail-only day cost $0.03 on 11-06: everything runs on one gpt-6-luna deployment ($0.02) plus Jev ($0.003). A day's mail varies (201 to 288 postings), so the per-posting charts are the fairer comparison. From v0.2.0 a second source, python-jobspy, scrapes job boards and about doubles the postings judged, so a day now costs $0.03–0.09 depending on how many reach judge; Round 10 reads it per judged posting.
 
 | | 10-19 · v0.1.12 | 10-20 · v0.1.12 | 10-21 · v0.1.12 | 10-22 · v0.1.12 | 10-24 · v0.1.13 | 10-25 · v0.1.15 | 10-26 · v0.1.15 |
 |---|---|---|---|---|---|---|---|
@@ -40,6 +40,11 @@ A release is the unit that changed something, so this reads each one's days toge
 | v0.1.17 | 10-29 | $0.08 | −27% | 74 (8 reused) | 6 | 93% | Round 8: `reasoning_effort` none on luna |
 | v0.1.18 | 10-31 to 11-05 (6) | $0.06–0.07 | no change intended | 51–64 | 1–5 | 90–96% | A gpt-6-luna deployment added, not called yet; its days are v0.1.17's settings on a varying mailbox |
 | v0.1.19 | 11-06 | $0.03 | −57% | 50 (18 reused) | 1 | 92% | Round 9: extract, judge and explain on gpt-6-luna |
+| v0.2.0 | 11-12 | $0.04 | not comparable | 88 | 25 | 90% | python-jobspy as a second posting source; the scanner's own extraction not yet in the email |
+| v0.2.1 | 11-13 | $0.03 | not comparable | 78 | 15 | 89% | The jobspy scan's own search locations; scanner still not counted |
+| v0.2.2 | 11-14 | $0.09 | first day with the scanner counted | 119 | 24 | 90% | One evaluation across a run's traces |
+| v0.2.3 | 11-15 to 11-17 (3) | $0.03–0.07 | — | 62–107 | 8–39 | 88–90% | Scanner extraction without reasoning or stray cache writes |
+| v0.2.4 | 11-18 | $0.06 | −13% per judged posting | 116 (10 reused) | 24 | 92% | Round 10: jobspy rows read after screening |
 
 v0.1.6's 289 is the figure Round 1 starts from; v0.1.7 and v0.1.8 have no row of their own, as 10-15 was the first full day after both.
 
@@ -191,9 +196,35 @@ gpt-6-luna is half of gpt-5.6-luna's price and a fifth of nano's output price (R
 
 $0.08 → $0.03. Extraction improved with the bigger model: first-pass problems fell from 8 to 0, and the "700K lines" read as a salary did not recur. 11-06 sent fewer postings to the model (32 of 50 judged) than a typical day, but the saving is larger than the volume difference. The picks were not compared yet.
 
+## Round 10: jobspy rows read after screening (v0.2.4, [#202](https://github.com/PCBZ/job-scan/issues/202))
+
+Until v0.2.3 the jobspy scanner called the model once per scraped row to read its requirements and skills, before any gate had looked at it. v0.2.4 moves that read into `collect`, after the title and location gates ([#205](https://github.com/PCBZ/job-scan/pull/205)), and the scanner hands its rows over unread and calls no model ([#206](https://github.com/PCBZ/job-scan/pull/206)). The location gate runs again once a posting is read. First run, 2026-11-18:
+
+| | 11-15 · v0.2.3 | 11-16 · v0.2.3 | 11-17 · v0.2.3 | 11-18 · v0.2.4 |
+|---|---|---|---|---|
+| Total, a day | $0.05 | $0.03 | $0.07 | $0.06 |
+| Judged | 79 | 62 | 107 | 116 (10 reused) |
+| Per judged posting | $0.00063 | $0.00048 | $0.00065 | **$0.00052** |
+| Judge first-pass problems | 19 | 8 | 39 | 24 (2 repairs, 0 unresolved) |
+| Judge cached share | 90% | 90% | 88% | 92% |
+
+v0.2.3's three days average $0.00060 per judged posting; v0.2.4's first day is $0.00052, −13%. The day's total didn't fall because more postings reached judge (116). The costs are rounded to the cent, so the per-posting figures are approximate.
+
+What 11-18's 215 model calls were:
+
+| Node | Calls | p50 | p95 |
+|---|---|---|---|
+| judge | 130 | 2.5s | 3.8s |
+| extract_postings | 84 | 3.1s | 6.6s |
+| explain | 1 | 7.9s | 7.9s |
+
+Of the 84 extraction calls, 34 were the mail (one per email, no repairs), so 50 were reads of scraped rows: 50 of the 208 rows jobspy scraped (LinkedIn 191, Indeed 17), about a quarter. Before v0.2.4 the scanner would have read all 208. Tokens: gpt-6-luna 625.12K input (429.06K cached, 6.7K cache writes) and 56.35K output, 0 reasoning, $0.05; Jev 144.06K input, $0.006. The run took 4m 44s, mostly waiting on the TPM budget, with 0 rate-limited and 0 failed calls.
+
+The day's cost now follows how many postings reach judge, not extraction: judge made 130 of the 215 calls.
+
 ## Next
 
-- **The day now costs $0.03, about $1 a month.** Luna is $0.02 of it, Jev $0.003.
+- **A mail-only day cost $0.03 (11-06); with jobspy it is $0.03–0.09**, about $1.50 a month. Judge is most of it, so the next saving is in how many postings reach judge, not in extraction.
 - **Flex processing** (preview) is half of gpt-6-luna's price again, about $0.02 a day: a request-level `service_tier: "flex"`, answered 429 when capacity is short, no SLA. It needs code for the tier, a longer timeout and an explicit fall back to the default tier, so it is a separate step.
 - **Check the picks** over the next days against Round 8's.
 - **Strip a company's rating in code**: with extract on luna it matters less (first-pass problems 0 on 11-06).
