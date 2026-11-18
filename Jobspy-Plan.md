@@ -55,3 +55,21 @@ The two sources run at the same time and know nothing of each other. `collect` w
 ## 6. Out of scope
 
 Proxies or fixed egress, changes to extract, the Flex service tier.
+
+## Update, 2026-11-18: what shipped
+
+The plan above is kept as written. It shipped in v0.1.20 to v0.2.4 ([#177](https://github.com/PCBZ/job-scan/issues/177), [#202](https://github.com/PCBZ/job-scan/issues/202)); this section records where the build differs from it.
+
+| Plan | What shipped |
+|---|---|
+| The scanner's timer fires a few hours before `daily` | Both timers fire at 15:00 UTC; `collect`'s wait covers the scan's longer run |
+| `collect` waits with a state row per day; the deadline is open | No state row: `collect` re-queues the message with a 5-minute delay until every expected source (`mail`, `jobspy`) has handed over, and runs with what is there after 60 minutes. A marker blob per set of files stops the same day running twice |
+| Rows are mapped to postings in code, with no extract call | Requirements and skills are only in the description, so scraped rows are read by the model. Until v0.2.3 the scanner read every row; from v0.2.4 the scanner calls no model and hands rows over unread (description cut to 6,000 characters), and `collect` reads only the rows left after the title and location gates, then runs the remaining gates with location checked again ([#205](https://github.com/PCBZ/job-scan/pull/205), [#206](https://github.com/PCBZ/job-scan/pull/206)) |
+| `[jobspy]`: enabled, sites, results wanted, hours old | `titles`, `locations` (for the scan only), `sites`, `results_wanted`, `hours_old`, `concurrency`, `max_postings`, `country_indeed`, `fetch_descriptions` |
+| Per-site scrape failures in the email, as a follow-up | Shipped: a Job boards table with rows scraped, silent searches, read, dropped, screened out and picks per board ([#181](https://github.com/PCBZ/job-scan/issues/181)) |
+| The run spans two functions; the record must cover both | Each source has its own trace; `collect`'s links to them, and the run record lists every trace, so the evaluation email counts the whole run (v0.2.2) |
+
+**Results** (first v0.2.4 run, 2026-11-18):
+- The model read 50 of the 208 scraped rows (LinkedIn 191, Indeed 17); before v0.2.4 it would have read all 208.
+- A day with jobspy costs $0.03–0.09, against $0.03 for a mail-only day (11-06), mostly judge, because about twice as many postings reach it. Per judged posting, v0.2.4 cost $0.00052 against v0.2.3's $0.00060 average. See [Cost Optimization, Round 10](Cost-Optimization).
+- Blocking: one Indeed search came back empty on 11-18. Fixed egress is still the next step if a board stops answering.
