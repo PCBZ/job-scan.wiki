@@ -211,3 +211,39 @@ Prices are list prices from the Azure Retail Prices API (USD, 2026-10).
 
 - **Labels later?** Mark each report's picks useful or not, to measure correctness eventually.
 - **Foundry project**: keep `job-scan-eval` (free, unused) for a later retry, or remove it and the operator's Foundry User role?
+
+---
+
+## Update, 2026-11-21: where to see a run's traces
+
+The plan above is kept as written. Since v0.2.6 ([#207](https://github.com/PCBZ/job-scan/issues/207), [#208](https://github.com/PCBZ/job-scan/pull/208), [#209](https://github.com/PCBZ/job-scan/pull/209)), the traces can be opened in two places. Both read the same Application Insights data, kept for 30 days. Spans carry timings, tokens and status, never a prompt or an answer (OpenInference runs with inputs and outputs hidden, as the repo is public).
+
+**Before the first look**: the bootstrap apply that gives you Log Analytics Reader (`terraform -chdir=infra/bootstrap apply`). Without it, both views show no data or an authorization error.
+
+### In Microsoft Foundry: the Traces view
+
+1. Open [ai.azure.com](https://ai.azure.com) with the **New Foundry** toggle on.
+2. Open the project **`job-scan-eval`** (on the account `job-scan-openai-…` in `job-scan-rg`).
+3. Go to **Build › Agents**, then the **Traces** tab at the top. Some portal versions list it under **Observability › Traces** instead.
+4. Filter or search for the agent **`job-scan`**. A day shows as three traces: `daily run`, `jobspy run` and `collect run`.
+5. Select a trace to step through its spans: the `node <name>` spans, and the model calls under them.
+
+The connection lives on the Foundry account, not the project (azurerm has no project-level connection). If the view still offers **Connect**, the project doesn't read account connections, and #207's fallback applies: a project-level connection through `azapi`. If it is connected but no run is listed, the agent attributes (`gen_ai.agent.name` `job-scan`, a fixed UUID as `gen_ai.agent.id`) aren't the ones it keys on. The first run that carries them is 2026-11-22 at 15:00 UTC.
+
+### In the Azure portal: Application Insights
+
+The same spans, without the agent grouping:
+
+1. Open the Application Insights resource **`job-scan-insights`** in `job-scan-rg`.
+2. **Investigate › Search** (Transaction search): pick a `daily run`, `jobspy run` or `collect run` entry to open its end-to-end transaction, a timeline of every span. `collect run`'s links to the two source runs are listed on its details.
+3. **Monitoring › Logs**, for queries. The evaluation email's latency table comes from the same table:
+
+```kusto
+AppDependencies
+| where TimeGenerated > ago(2d)
+| where Name in ("daily run", "jobspy run", "collect run")
+| project TimeGenerated, Name, OperationId, DurationMs, Success
+| order by TimeGenerated desc
+```
+
+Paste an `OperationId` into `AppDependencies | where OperationId == "<id>"` to list one run's node and model-call spans.
